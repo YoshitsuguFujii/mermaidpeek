@@ -1,6 +1,7 @@
 //! 図を表示するウィンドウ。
 //!
-//! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q で閉じる。
+//! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q で閉じる。図はウィンドウに合わせて
+//!   拡大・縮小する（タイル型のウィンドウマネージャーで大きく配置されたときも図が小さいままにならない）。
 //! - 一時表示: 枠の目立たない最前面のウィンドウ。上記に加えて ESC と、ウィンドウの外のクリック
 //!   （ほかのアプリやウィンドウにフォーカスが移ること）で閉じる。ESC で閉じたときは、
 //!   起動前に前面にあったアプリ（呼び出し元のターミナルなど）にフォーカスを戻す。
@@ -82,8 +83,14 @@ pub struct ViewOptions {
     pub title: String,
 }
 
+/// 指定の倍率で描き直す関数。ウィンドウが図の等倍より大きくなったときに、ぼやけないよう使う。
+pub type Rerender = Box<dyn FnMut(f32) -> Result<Raster>>;
+
+/// 描き直すときの倍率の上限。大きすぎる画像を作らないため。
+const MAX_RENDER_SCALE: f32 = 12.0;
+
 /// ウィンドウを開き、閉じられるまで戻らない。
-pub fn run(raster: Raster, options: ViewOptions) -> Result<CloseReason> {
+pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<CloseReason> {
     #[cfg(target_os = "macos")]
     let previous_app = crate::macos::PreviousApp::capture();
     // ウィンドウを閉じた後に入力メソッドが出す無害なログを、呼び出し元のターミナルに残さない。
@@ -109,6 +116,7 @@ pub fn run(raster: Raster, options: ViewOptions) -> Result<CloseReason> {
 
     let mut app = App {
         raster,
+        rerender: Some(rerender),
         policy: ClosePolicy::new(options.mode),
         options,
         modifiers: ModifiersState::empty(),
@@ -146,6 +154,8 @@ struct WindowState {
 
 struct App {
     raster: Raster,
+    /// 描き直しに失敗したら None にして、以後は手元の画像を拡大して使う。
+    rerender: Option<Rerender>,
     options: ViewOptions,
     policy: ClosePolicy,
     modifiers: ModifiersState,
@@ -231,7 +241,21 @@ impl App {
             .surface
             .buffer_mut()
             .map_err(|e| anyhow!("failed to get the drawing buffer: {e}"))?;
-        blit::blit(&self.raster, &mut buffer, w.get(), h.get(), state.window.scale_factor());
+        let window_scale = state.window.scale_factor();
+        let enlarge = self.options.mode == Mode::Normal;
+        let fit = blit::fit_factor(&self.raster, w.get(), h.get(), window_scale, enlarge);
+        // 図の 1 単位あたりに要る画素数が手元の画像より多ければ、余裕を持たせて描き直す。
+        let needed = (window_scale * fit) as f32;
+        if needed > self.raster.scale * 1.01
+            && self.raster.scale < MAX_RENDER_SCALE
+            && let Some(rerender) = self.rerender.as_mut()
+        {
+            match rerender((needed * 1.25).min(MAX_RENDER_SCALE)) {
+                Ok(raster) => self.raster = raster,
+                Err(_) => self.rerender = None,
+            }
+        }
+        blit::blit(&self.raster, &mut buffer, w.get(), h.get(), window_scale, enlarge);
         buffer
             .present()
             .map_err(|e| anyhow!("failed to present the drawing buffer: {e}"))?;

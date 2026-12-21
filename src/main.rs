@@ -82,6 +82,8 @@ fn run(args: &Args) -> anyhow::Result<ExitCode> {
         t
     });
     let mode = if args.transient { Mode::Transient } else { Mode::Normal };
-    window::run(raster, ViewOptions { mode, title })?;
+    let source = diagram.source.clone();
+    let rerender: window::Rerender = Box::new(move |scale| preview.render_raster(&source, scale));
+    window::run(raster, rerender, ViewOptions { mode, title })?;
     Ok(ExitCode::SUCCESS)
 }

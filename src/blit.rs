@@ -1,6 +1,6 @@
 //! 描いた画像をウィンドウの大きさに合わせて貼る。
 //!
-//! 画像が大きいときは縦横比を保って縮小し、小さいときは等倍のまま中央に置く。
+//! 縦横比を保ってウィンドウに収め、中央に置く。小さい画像を拡大するかは呼び出し側が決める。
 
 use crate::render::Raster;
 
@@ -16,13 +16,25 @@ pub struct Placement {
     pub height: u32,
 }
 
-/// `window_scale` はウィンドウの画素数 / ポイント（Retina なら 2）。
-pub fn placement(raster: &Raster, dst_width: u32, dst_height: u32, window_scale: f64) -> Placement {
+/// 等倍に対して、ウィンドウに収めるための倍率。`enlarge` が偽なら 1 を超えない。
+pub fn fit_factor(raster: &Raster, dst_width: u32, dst_height: u32, window_scale: f64, enlarge: bool) -> f64 {
     let natural_w = raster.width as f64 * window_scale / raster.scale as f64;
     let natural_h = raster.height as f64 * window_scale / raster.scale as f64;
-    let fit = (dst_width as f64 / natural_w)
-        .min(dst_height as f64 / natural_h)
-        .min(1.0);
+    let fit = (dst_width as f64 / natural_w).min(dst_height as f64 / natural_h);
+    if enlarge { fit } else { fit.min(1.0) }
+}
+
+/// `window_scale` はウィンドウの画素数 / ポイント（Retina なら 2）。
+pub fn placement(
+    raster: &Raster,
+    dst_width: u32,
+    dst_height: u32,
+    window_scale: f64,
+    enlarge: bool,
+) -> Placement {
+    let natural_w = raster.width as f64 * window_scale / raster.scale as f64;
+    let natural_h = raster.height as f64 * window_scale / raster.scale as f64;
+    let fit = fit_factor(raster, dst_width, dst_height, window_scale, enlarge);
     let width = ((natural_w * fit).round() as u32).clamp(1, dst_width.max(1));
     let height = ((natural_h * fit).round() as u32).clamp(1, dst_height.max(1));
     Placement {
@@ -34,12 +46,19 @@ pub fn placement(raster: &Raster, dst_width: u32, dst_height: u32, window_scale:
 }
 
 /// `dst` は `dst_width * dst_height` 要素の 0x00RRGGBB。
-pub fn blit(raster: &Raster, dst: &mut [u32], dst_width: u32, dst_height: u32, window_scale: f64) {
+pub fn blit(
+    raster: &Raster,
+    dst: &mut [u32],
+    dst_width: u32,
+    dst_height: u32,
+    window_scale: f64,
+    enlarge: bool,
+) {
     dst.fill(BACKGROUND);
     if raster.width == 0 || raster.height == 0 || dst_width == 0 || dst_height == 0 {
         return;
     }
-    let p = placement(raster, dst_width, dst_height, window_scale);
+    let p = placement(raster, dst_width, dst_height, window_scale, enlarge);
     let kx = raster.width as f64 / p.width as f64;
     let ky = raster.height as f64 / p.height as f64;
     for ty in 0..p.height {
@@ -98,12 +117,12 @@ mod tests {
         // 2 倍で描いた 200x100 の画像は 100x50 ポイント。等倍のウィンドウでは 100x50 画素で置く。
         let r = solid(200, 100, 2.0, [0, 0, 0, 255]);
         assert_eq!(
-            placement(&r, 300, 150, 1.0),
+            placement(&r, 300, 150, 1.0, false),
             Placement { x: 100, y: 50, width: 100, height: 50 }
         );
         // Retina のウィンドウでは 200x100 画素で置く。
         assert_eq!(
-            placement(&r, 600, 300, 2.0),
+            placement(&r, 600, 300, 2.0, false),
             Placement { x: 200, y: 100, width: 200, height: 100 }
         );
     }
@@ -112,9 +131,30 @@ mod tests {
     fn large_image_is_shrunk_keeping_aspect_ratio() {
         let r = solid(800, 400, 1.0, [0, 0, 0, 255]);
         assert_eq!(
-            placement(&r, 400, 400, 1.0),
+            placement(&r, 400, 400, 1.0, false),
             Placement { x: 0, y: 100, width: 400, height: 200 }
         );
+    }
+
+    #[test]
+    fn small_image_is_enlarged_when_allowed() {
+        let r = solid(200, 100, 2.0, [0, 0, 0, 255]);
+        assert_eq!(
+            placement(&r, 400, 400, 1.0, true),
+            Placement { x: 0, y: 100, width: 400, height: 200 }
+        );
+        assert_eq!(fit_factor(&r, 400, 400, 1.0, true), 4.0);
+        assert_eq!(fit_factor(&r, 400, 400, 1.0, false), 1.0);
+    }
+
+    #[test]
+    fn enlarging_samples_nearest_pixel() {
+        // 左が黒、右が白の 2x1 画像を 4x2 に拡大すると、左 2 列が黒、右 2 列が白になる。
+        let r = raster(2, 1, 1.0, vec![0, 0, 0, 255, 255, 255, 255, 255]);
+        let mut dst = vec![0u32; 4 * 2];
+        blit(&r, &mut dst, 4, 2, 1.0, true);
+        let row = vec![0x000000, 0x000000, 0xFFFFFF, 0xFFFFFF];
+        assert_eq!(dst, [row.clone(), row].concat());
     }
 
     #[test]
@@ -126,7 +166,7 @@ mod tests {
         }
         let r = raster(4, 2, 1.0, px);
         let mut dst = vec![0u32; 2 * 3];
-        blit(&r, &mut dst, 2, 3, 1.0);
+        blit(&r, &mut dst, 2, 3, 1.0, false);
         // 2x1 の画像は縦方向の中央（y=1）に置かれる。
         assert_eq!(dst, vec![BACKGROUND, BACKGROUND, 0x000000, 0xFFFFFF, BACKGROUND, BACKGROUND]);
     }
@@ -135,7 +175,7 @@ mod tests {
     fn blit_converts_rgba_to_rgb() {
         let r = solid(1, 1, 1.0, [0x12, 0x34, 0x56, 255]);
         let mut dst = vec![0u32; 1];
-        blit(&r, &mut dst, 1, 1, 1.0);
+        blit(&r, &mut dst, 1, 1, 1.0, false);
         assert_eq!(dst, vec![0x123456]);
     }
 
@@ -143,6 +183,6 @@ mod tests {
     fn blit_handles_zero_sized_destination() {
         let r = solid(10, 10, 1.0, [0, 0, 0, 255]);
         let mut dst: Vec<u32> = Vec::new();
-        blit(&r, &mut dst, 0, 0, 1.0);
+        blit(&r, &mut dst, 0, 0, 1.0, false);
     }
 }
