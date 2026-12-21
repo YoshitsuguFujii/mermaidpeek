@@ -32,9 +32,7 @@ pub fn default_font_candidates() -> Vec<PathBuf> {
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
-            "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-            "/System/Library/Fonts/Apple Color Emoji.ttc",
         ]
     } else {
         &[
@@ -90,7 +88,10 @@ pub struct Raster {
     pub width: u32,
     pub height: u32,
     /// 図の 1 単位（CSS ピクセル）あたりの画素数。Retina では 2 で描く。
+    /// merman が画像の大きさの上限に合わせて縮めたときは、実際に使った倍率になる。
     pub scale: f32,
+    /// 画像の大きさの上限で倍率が縮められた。これ以上の倍率で描き直しても細かくならない。
+    pub limited: bool,
     pub rgba: Vec<u8>,
 }
 
@@ -153,11 +154,13 @@ impl Preview {
         let RenderOutput::Png(Some(png)) = output else {
             return Err(anyhow!("no Mermaid diagram was detected in the source"));
         };
+        let plan = png.plan();
         let (width, height, rgba) = decode_png(png.bytes())?;
         Ok(Raster {
             width,
             height,
-            scale,
+            scale: plan.effective_scale as f32,
+            limited: plan.limited,
             rgba,
         })
     }

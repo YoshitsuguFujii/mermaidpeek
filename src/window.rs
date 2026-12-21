@@ -113,7 +113,8 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
         builder.with_activate_ignoring_other_apps(true);
         // 既定のメニューは Cmd+Q をアプリの終了（terminate:）に結び付けていて、押すとこの関数に戻らずに
         // プロセスが終わる。標準エラーのつなぎ替えを外す処理と前面アプリへの復帰が飛ぶので、
-        // メニューを作らず、Cmd+Q も ClosePolicy で受ける。
+        // メニューを作らず、Cmd+Q も ClosePolicy で受ける。Dock の「終了」やログアウトでの終了は
+        // 今も terminate: を通るので、そのときはこの後始末は行われない。
         builder.with_default_menu(false);
     }
     let event_loop = builder
@@ -137,18 +138,17 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
     #[cfg(target_os = "macos")]
     let mode = app.options.mode;
     let error = app.error.take();
-    // ウィンドウ関係のオブジェクトを片付けてから、つなぎ替えを外す。
     drop(app);
+    // 前面アプリへの復帰で入力メソッドがログを書くことがあるので、復帰の後でつなぎ替えを外す。
     #[cfg(target_os = "macos")]
-    drop(stderr_filter);
+    {
+        if error.is_none() && should_reactivate_previous_app(mode, reason) {
+            previous_app.reactivate();
+        }
+        drop(stderr_filter);
+    }
     if let Some(error) = error {
         return Err(error);
-    }
-
-    #[cfg(target_os = "macos")]
-    if should_reactivate_previous_app(mode, reason) {
-        // 外側をクリックして閉じたときは、クリックした先がすでに前面にあるので戻さない。
-        previous_app.reactivate();
     }
     Ok(reason)
 }
@@ -161,8 +161,9 @@ pub fn should_reactivate_previous_app(mode: Mode, reason: CloseReason) -> bool {
 
 /// 描き直す倍率。手元の画像の倍率（`current`）では、図の 1 単位あたりに要る画素数（`needed`）に
 /// 足りないときだけ、余裕を持たせた倍率を返す。
-pub fn rerender_scale(needed: f32, current: f32) -> Option<f32> {
-    if needed > current * 1.01 && current < MAX_RENDER_SCALE {
+/// `limited` は、手元の画像がすでに大きさの上限で縮められていること。そのときは描き直しても細かくならない。
+pub fn rerender_scale(needed: f32, current: f32, limited: bool) -> Option<f32> {
+    if !limited && needed > current * 1.01 && current < MAX_RENDER_SCALE {
         Some((needed * 1.25).min(MAX_RENDER_SCALE))
     } else {
         None
@@ -274,12 +275,16 @@ impl App {
         let fit = blit::fit_factor(&self.raster, w.get(), h.get(), window_scale, enlarge);
         // 図の 1 単位あたりに要る画素数が手元の画像より多ければ、余裕を持たせて描き直す。
         let needed = (window_scale * fit) as f32;
-        if let Some(scale) = rerender_scale(needed, self.raster.scale)
+        if let Some(scale) = rerender_scale(needed, self.raster.scale, self.raster.limited)
             && let Some(rerender) = self.rerender.as_mut()
         {
             match rerender(scale) {
                 Ok(raster) => self.raster = raster,
-                Err(_) => self.rerender = None,
+                Err(e) => {
+                    // 以後は手元の画像を拡大して使う。理由は 1 度だけ伝える。
+                    eprintln!("mermaidpeek: could not re-render at a higher scale: {e:#}");
+                    self.rerender = None;
+                }
             }
         }
         blit::blit(
@@ -441,14 +446,23 @@ mod tests {
 
     #[test]
     fn rerenders_only_when_more_pixels_are_needed() {
-        assert_eq!(rerender_scale(2.0, 2.0), None);
-        assert_eq!(rerender_scale(2.02, 2.0), None, "within 1% is close enough");
-        assert_eq!(rerender_scale(2.03, 2.0), Some(2.03 * 1.25));
-        assert_eq!(rerender_scale(20.0, 2.0), Some(MAX_RENDER_SCALE));
+        assert_eq!(rerender_scale(2.0, 2.0, false), None);
         assert_eq!(
-            rerender_scale(20.0, MAX_RENDER_SCALE),
+            rerender_scale(2.02, 2.0, false),
+            None,
+            "within 1% is close enough"
+        );
+        assert_eq!(rerender_scale(2.03, 2.0, false), Some(2.03 * 1.25));
+        assert_eq!(rerender_scale(20.0, 2.0, false), Some(MAX_RENDER_SCALE));
+        assert_eq!(
+            rerender_scale(20.0, MAX_RENDER_SCALE, false),
             None,
             "already at the cap"
+        );
+        assert_eq!(
+            rerender_scale(4.0, 2.0, true),
+            None,
+            "the image is already at the size limit"
         );
     }
 

@@ -36,7 +36,7 @@ pub struct Args {
     pub line: Option<usize>,
 
     /// 図の一覧を「番号<TAB>開始行-終了行<TAB>種類」で出して終わる。
-    #[arg(long, conflicts_with_all = ["check", "transient"])]
+    #[arg(long, conflicts_with_all = ["check", "transient", "index", "line", "title", "scale"])]
     pub list: bool,
 
     /// ウィンドウを開かずに描画だけ試す。フォントに無い文字があっても失敗にする。
@@ -116,6 +116,9 @@ pub fn load_input(args: &Args, stdin: &mut dyn Read, stdin_is_terminal: bool) ->
             (Some(p), l)
         }
     };
+    if line_from_path.is_some() && args.list {
+        return Err(UsageError("FILE:LINE cannot be combined with --list".into()).into());
+    }
     if line_from_path.is_some() && (args.line.is_some() || args.index.is_some()) {
         return Err(
             UsageError("FILE:LINE cannot be combined with --line or --index".into()).into(),
@@ -196,8 +199,12 @@ mod tests {
     }
 
     #[test]
-    fn list_conflicts_with_check() {
-        assert!(Args::try_parse_from(["mermaidpeek", "--list", "--check", "a.md"]).is_err());
+    fn list_conflicts_with_check_and_selectors() {
+        for extra in [["--check", "a.md"], ["-n", "2"], ["-l", "3"]] {
+            let mut v = vec!["mermaidpeek", "--list"];
+            v.extend_from_slice(&extra);
+            assert!(Args::try_parse_from(v).is_err(), "{extra:?}");
+        }
     }
 
     #[test]

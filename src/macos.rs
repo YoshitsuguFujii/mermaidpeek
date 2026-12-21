@@ -71,6 +71,9 @@ impl StderrFilter {
                 return None;
             }
             let (read_end, write_end) = (fds[0], fds[1]);
+            // 子プロセスに引き継がれて書き込み側が開いたまま残ると、Drop の join が終わらなくなる。
+            libc::fcntl(read_end, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(original, libc::F_SETFD, libc::FD_CLOEXEC);
             if libc::dup2(write_end, libc::STDERR_FILENO) < 0 {
                 libc::close(read_end);
                 libc::close(write_end);
@@ -78,7 +81,7 @@ impl StderrFilter {
                 return None;
             }
             libc::close(write_end);
-            let forward = libc::dup(original);
+            let forward = libc::fcntl(original, libc::F_DUPFD_CLOEXEC, 0);
             if forward < 0 {
                 libc::dup2(original, libc::STDERR_FILENO);
                 libc::close(original);
@@ -90,13 +93,14 @@ impl StderrFilter {
                 use std::os::fd::FromRawFd;
                 let input = std::io::BufReader::new(std::fs::File::from_raw_fd(read_end));
                 let mut out = std::fs::File::from_raw_fd(forward);
-                for line in input.split(b'\n') {
-                    let Ok(line) = line else { break };
-                    if is_imk_noise(&line) {
-                        continue;
+                let mut input = input;
+                let mut line = Vec::new();
+                // 区切りの改行ごと読み、元の出力に無かった改行は足さない。
+                while matches!(input.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                    if !is_imk_noise(&line) {
+                        let _ = out.write_all(&line);
                     }
-                    let _ = out.write_all(&line);
-                    let _ = out.write_all(b"\n");
+                    line.clear();
                 }
             });
             Some(Self {

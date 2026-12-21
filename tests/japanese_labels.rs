@@ -11,7 +11,12 @@ fn preview(strict: bool) -> Option<Preview> {
         .iter()
         .any(|p| p.is_file())
     {
-        eprintln!("skipped: no Japanese font found among the default candidates");
+        // 黙って通らないよう、日本語フォントの無い環境では明示的に飛ばす指定を求める。
+        assert!(
+            std::env::var_os("MERMAIDPEEK_SKIP_FONT_TESTS").is_some(),
+            "no Japanese font found among the default candidates; install one (e.g. IPA or Noto CJK) or set MERMAIDPEEK_SKIP_FONT_TESTS=1"
+        );
+        eprintln!("skipped: MERMAIDPEEK_SKIP_FONT_TESTS is set");
         return None;
     }
     let fonts = render::load_fonts(&FontConfig::default()).expect("load fonts");
@@ -173,4 +178,29 @@ fn japanese_labels_have_glyphs_in_common_diagram_types() {
         let non_white = raster.rgba.chunks_exact(4).filter(|p| p[0] < 200).count();
         assert!(non_white > 100, "nothing visible was painted:\n{src}");
     }
+}
+
+#[test]
+fn scale_reports_what_was_actually_used_when_the_size_limit_applies() {
+    let Some(preview) = preview(false) else {
+        return;
+    };
+    // 横に長い図を大きな倍率で描くと、画像の大きさの上限（4096 px）で縮められる。
+    let mut src = String::from("flowchart LR\n");
+    for i in 0..12 {
+        src.push_str(&format!(
+            "    N{i}[ノード{i}] --> N{}[ノード{}]\n",
+            i + 1,
+            i + 1
+        ));
+    }
+    let base = preview.render_raster(&src, 1.0).expect("render at 1x");
+    let big = preview.render_raster(&src, 8.0).expect("render at 8x");
+    assert!(!base.limited);
+    assert!(big.limited, "expected the size limit to apply");
+    assert!(big.scale < 8.0);
+    let (bw, bh) = base.logical_size();
+    let (gw, gh) = big.logical_size();
+    assert!((bw - gw).abs() / bw < 0.01, "{bw} vs {gw}");
+    assert!((bh - gh).abs() / bh < 0.02, "{bh} vs {gh}");
 }

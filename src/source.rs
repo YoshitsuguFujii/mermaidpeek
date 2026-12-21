@@ -146,7 +146,7 @@ pub fn resolve_format(format: InputFormat, path: Option<&Path>, text: &str) -> I
             _ => {}
         }
     }
-    if extract_markdown(text).is_empty() {
+    if extract(text, InputFormat::Markdown).is_empty() {
         InputFormat::Mermaid
     } else {
         InputFormat::Markdown
@@ -155,6 +155,8 @@ pub fn resolve_format(format: InputFormat, path: Option<&Path>, text: &str) -> I
 
 /// 入力から図を取り出す。`format` は [`resolve_format`] で決めたもの（Auto 以外）を渡す。
 pub fn extract(text: &str, format: InputFormat) -> Vec<Diagram> {
+    // UTF-8 の BOM があると、1 行目のフェンスを見落とす。
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match format {
         InputFormat::Markdown => extract_markdown(text),
         InputFormat::Mermaid | InputFormat::Auto => {
@@ -494,6 +496,16 @@ sequenceDiagram
         assert_eq!(
             split_path_line("weird:42", all),
             (PathBuf::from("weird:42"), None)
+        );
+    }
+
+    #[test]
+    fn finds_first_line_fence_after_bom() {
+        let text = "\u{feff}```mermaid\ngraph TD\n```\n";
+        assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
+        assert_eq!(
+            resolve_format(InputFormat::Auto, None, text),
+            InputFormat::Markdown
         );
     }
 

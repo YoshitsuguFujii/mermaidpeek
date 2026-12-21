@@ -32,7 +32,7 @@ done
 
 cd "$root"
 cargo build --release --locked
-version="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+version="$(cargo pkgid --offline | sed 's/.*[#@]//')"
 
 app="$root/target/release/mermaidpeek.app"
 rm -rf "$app"
@@ -75,10 +75,8 @@ echo "built $app"
 if [ -n "$install_dir" ]; then
     mkdir -p "$install_dir"
     wrapper="$install_dir/mermaidpeek"
-    cat >"$wrapper" <<WRAPPER
-#!/bin/sh
-exec "$app/Contents/MacOS/mermaidpeek" "\$@"
-WRAPPER
+    # パスに空白や記号があっても壊れないよう、%q で引用して書く。
+    printf '#!/bin/bash\nexec %q "$@"\n' "$app/Contents/MacOS/mermaidpeek" >"$wrapper"
     chmod +x "$wrapper"
     echo "installed $wrapper"
 fi

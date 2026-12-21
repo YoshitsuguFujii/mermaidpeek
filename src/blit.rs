@@ -110,6 +110,7 @@ mod tests {
             width,
             height,
             scale,
+            limited: false,
             rgba,
         }
     }
