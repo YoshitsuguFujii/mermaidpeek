@@ -6,4 +6,5 @@ pub mod cli;
 pub mod macos;
 pub mod render;
 pub mod source;
+pub mod view;
 pub mod window;

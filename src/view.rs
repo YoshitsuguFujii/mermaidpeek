@@ -1,0 +1,271 @@
+//! 拡大・縮小と表示範囲の移動。
+//!
+//! 倍率は「図の等倍（ウィンドウの倍率で換算した物理画素）」に対する比で持つ。
+//! 何も操作していないあいだはウィンドウに合わせ（フィット）、操作すると倍率を固定する。
+//! 表示範囲は、画像の中心がウィンドウの中心からどれだけずれているか（物理画素）で持つ。
+
+use winit::keyboard::{Key, ModifiersState};
+
+/// 1 回のキー操作で変える倍率。
+pub const ZOOM_STEP: f64 = 1.25;
+/// 倍率の下限と上限（図の等倍に対する比）。
+pub const MIN_ZOOM: f64 = 0.1;
+pub const MAX_ZOOM: f64 = 8.0;
+/// マウスホイールの 1 行あたりの移動量（ポイント）。
+const LINE_SCROLL_POINTS: f64 = 40.0;
+
+/// 表示の操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewCommand {
+    ZoomIn,
+    ZoomOut,
+    /// ウィンドウに合わせる（表示範囲の移動も戻す）。
+    Fit,
+}
+
+/// Cmd（Linux などでは Ctrl）と組み合わせたキーを操作に変える。
+/// 拡大は `+`・`=`（US 配列で Shift なしの +）・`;`（JIS 配列の + のキー）で受ける。
+pub fn command_for_key(key: &Key, modifiers: ModifiersState) -> Option<ViewCommand> {
+    if !(modifiers.super_key() || modifiers.control_key()) {
+        return None;
+    }
+    match key {
+        Key::Character(c) => match c.as_str() {
+            "+" | "=" | ";" => Some(ViewCommand::ZoomIn),
+            "-" => Some(ViewCommand::ZoomOut),
+            "0" => Some(ViewCommand::Fit),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// 物理画素での矩形。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// 表示の状態。
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    /// None ならウィンドウに合わせる。
+    zoom: Option<f64>,
+    /// 画像の中心のずれ（物理画素）。
+    offset: (f64, f64),
+    /// ウィンドウに合わせるとき、等倍より大きくするか（通常表示は真、一時表示は偽）。
+    fit_enlarges: bool,
+}
+
+impl View {
+    pub fn new(fit_enlarges: bool) -> Self {
+        Self {
+            zoom: None,
+            offset: (0.0, 0.0),
+            fit_enlarges,
+        }
+    }
+
+    /// ウィンドウに合わせた表示か。
+    pub fn is_fit(&self) -> bool {
+        self.zoom.is_none()
+    }
+
+    /// `natural` は図の等倍の大きさ、`window` はウィンドウの大きさ（どちらも物理画素）。
+    pub fn fit_zoom(&self, natural: (f64, f64), window: (f64, f64)) -> f64 {
+        let fit = (window.0 / natural.0).min(window.1 / natural.1);
+        if self.fit_enlarges { fit } else { fit.min(1.0) }
+    }
+
+    /// 今の倍率。
+    pub fn zoom(&self, natural: (f64, f64), window: (f64, f64)) -> f64 {
+        self.zoom.unwrap_or_else(|| self.fit_zoom(natural, window))
+    }
+
+    pub fn apply(&mut self, command: ViewCommand, natural: (f64, f64), window: (f64, f64)) {
+        let current = self.zoom(natural, window);
+        let next = match command {
+            ViewCommand::ZoomIn => current * ZOOM_STEP,
+            ViewCommand::ZoomOut => current / ZOOM_STEP,
+            ViewCommand::Fit => {
+                *self = Self::new(self.fit_enlarges);
+                return;
+            }
+        };
+        self.zoom_to(next, natural, window);
+    }
+
+    /// ピンチなどで倍率を `factor` 倍にする。
+    pub fn zoom_by(&mut self, factor: f64, natural: (f64, f64), window: (f64, f64)) {
+        let current = self.zoom(natural, window);
+        self.zoom_to(current * factor, natural, window);
+    }
+
+    /// ウィンドウの中心に見えている点を保ったまま倍率を変える。
+    fn zoom_to(&mut self, zoom: f64, natural: (f64, f64), window: (f64, f64)) {
+        let current = self.zoom(natural, window);
+        let next = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let ratio = next / current;
+        self.offset = (self.offset.0 * ratio, self.offset.1 * ratio);
+        self.zoom = Some(next);
+        self.clamp_offset(natural, window);
+    }
+
+    /// 表示範囲を物理画素で動かす。正の値で画像が右・下へ動く（ドラッグした向き）。
+    pub fn pan(&mut self, dx: f64, dy: f64, natural: (f64, f64), window: (f64, f64)) {
+        self.offset = (self.offset.0 + dx, self.offset.1 + dy);
+        self.clamp_offset(natural, window);
+    }
+
+    /// マウスホイールの行数での移動を、物理画素の移動量に換算する。
+    pub fn line_scroll_pixels(lines: f64, window_scale: f64) -> f64 {
+        lines * LINE_SCROLL_POINTS * window_scale
+    }
+
+    /// 画像がウィンドウより大きい向きだけ動かせ、端より内側へは動かさない。
+    fn clamp_offset(&mut self, natural: (f64, f64), window: (f64, f64)) {
+        let zoom = self.zoom(natural, window);
+        let limit = |image: f64, win: f64| ((image - win) / 2.0).max(0.0);
+        let lx = limit(natural.0 * zoom, window.0);
+        let ly = limit(natural.1 * zoom, window.1);
+        self.offset = (self.offset.0.clamp(-lx, lx), self.offset.1.clamp(-ly, ly));
+    }
+
+    /// 画像を描く位置と大きさ。ウィンドウの大きさが変わったときも端からはみ出さないよう詰める。
+    pub fn image_rect(&mut self, natural: (f64, f64), window: (f64, f64)) -> Rect {
+        self.clamp_offset(natural, window);
+        let zoom = self.zoom(natural, window);
+        let (width, height) = (natural.0 * zoom, natural.1 * zoom);
+        Rect {
+            x: (window.0 - width) / 2.0 + self.offset.0,
+            y: (window.1 - height) / 2.0 + self.offset.1,
+            width,
+            height,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NATURAL: (f64, f64) = (200.0, 100.0);
+    const WINDOW: (f64, f64) = (400.0, 400.0);
+
+    fn ch(c: &str) -> Key {
+        Key::Character(c.into())
+    }
+
+    #[test]
+    fn keys_map_to_commands_only_with_command_or_control() {
+        for c in ["+", "=", ";"] {
+            assert_eq!(
+                command_for_key(&ch(c), ModifiersState::SUPER),
+                Some(ViewCommand::ZoomIn)
+            );
+        }
+        assert_eq!(
+            command_for_key(&ch("-"), ModifiersState::SUPER),
+            Some(ViewCommand::ZoomOut)
+        );
+        assert_eq!(
+            command_for_key(&ch("0"), ModifiersState::CONTROL),
+            Some(ViewCommand::Fit)
+        );
+        assert_eq!(command_for_key(&ch("+"), ModifiersState::empty()), None);
+        assert_eq!(command_for_key(&ch("w"), ModifiersState::SUPER), None);
+    }
+
+    #[test]
+    fn fit_enlarges_only_when_allowed() {
+        assert_eq!(View::new(true).zoom(NATURAL, WINDOW), 2.0);
+        assert_eq!(View::new(false).zoom(NATURAL, WINDOW), 1.0);
+    }
+
+    #[test]
+    fn zoom_steps_from_the_current_scale_and_fit_resets() {
+        let mut v = View::new(true);
+        v.apply(ViewCommand::ZoomIn, NATURAL, WINDOW);
+        assert_eq!(v.zoom(NATURAL, WINDOW), 2.0 * ZOOM_STEP);
+        assert!(!v.is_fit());
+        v.apply(ViewCommand::ZoomOut, NATURAL, WINDOW);
+        v.apply(ViewCommand::ZoomOut, NATURAL, WINDOW);
+        assert!((v.zoom(NATURAL, WINDOW) - 2.0 / ZOOM_STEP).abs() < 1e-9);
+        v.pan(10.0, 0.0, NATURAL, WINDOW);
+        v.apply(ViewCommand::Fit, NATURAL, WINDOW);
+        assert_eq!(v, View::new(true));
+    }
+
+    #[test]
+    fn zoom_is_clamped() {
+        let mut v = View::new(true);
+        for _ in 0..100 {
+            v.apply(ViewCommand::ZoomIn, NATURAL, WINDOW);
+        }
+        assert_eq!(v.zoom(NATURAL, WINDOW), MAX_ZOOM);
+        for _ in 0..100 {
+            v.apply(ViewCommand::ZoomOut, NATURAL, WINDOW);
+        }
+        assert_eq!(v.zoom(NATURAL, WINDOW), MIN_ZOOM);
+    }
+
+    #[test]
+    fn image_smaller_than_window_stays_centered_and_cannot_pan() {
+        let mut v = View::new(false);
+        v.pan(50.0, 50.0, NATURAL, WINDOW);
+        assert_eq!(
+            v.image_rect(NATURAL, WINDOW),
+            Rect {
+                x: 100.0,
+                y: 150.0,
+                width: 200.0,
+                height: 100.0
+            }
+        );
+    }
+
+    #[test]
+    fn pan_is_limited_to_the_image_edges() {
+        let mut v = View::new(true);
+        v.zoom_by(4.0, NATURAL, WINDOW); // 1600x800 の画像を 400x400 のウィンドウで見る
+        v.pan(10_000.0, -10_000.0, NATURAL, WINDOW);
+        let r = v.image_rect(NATURAL, WINDOW);
+        assert_eq!(
+            (r.x, r.y),
+            (0.0, -400.0),
+            "left edge and bottom edge reached"
+        );
+        assert_eq!((r.width, r.height), (1600.0, 800.0));
+    }
+
+    #[test]
+    fn zoom_keeps_the_point_at_the_window_center() {
+        let mut v = View::new(true);
+        v.zoom_by(2.0, NATURAL, WINDOW); // 800x400
+        v.pan(100.0, 0.0, NATURAL, WINDOW);
+        // 中心に見えている点の、画像の左端からの割合。
+        let center_fraction = |r: Rect| (WINDOW.0 / 2.0 - r.x) / r.width;
+        let before = center_fraction(v.image_rect(NATURAL, WINDOW));
+        v.apply(ViewCommand::ZoomIn, NATURAL, WINDOW);
+        let after = center_fraction(v.image_rect(NATURAL, WINDOW));
+        assert!((before - after).abs() < 1e-9, "{before} vs {after}");
+    }
+
+    #[test]
+    fn shrinking_the_window_pulls_the_image_back_inside() {
+        let mut v = View::new(true);
+        v.zoom_by(4.0, NATURAL, WINDOW);
+        v.pan(-10_000.0, 0.0, NATURAL, WINDOW);
+        let wide = (1200.0, 400.0);
+        let r = v.image_rect(NATURAL, wide);
+        assert_eq!(r.x + r.width, wide.0, "right edge stays at the window edge");
+    }
+
+    #[test]
+    fn line_scroll_uses_points() {
+        assert_eq!(View::line_scroll_pixels(1.0, 2.0), 80.0);
+    }
+}

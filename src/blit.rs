@@ -1,8 +1,9 @@
 //! 描いた画像をウィンドウの大きさに合わせて貼る。
 //!
-//! 縦横比を保ってウィンドウに収め、中央に置く。小さい画像を拡大するかは呼び出し側が決める。
+//! ウィンドウに合わせる（縦横比を保って中央に置く）か、拡大・移動した位置に描く。
 
 use crate::render::Raster;
+pub use crate::view::Rect;
 
 /// 背景色（0x00RRGGBB）。図の下地と同じ白。
 pub const BACKGROUND: u32 = 0x00FF_FFFF;
@@ -16,6 +17,12 @@ pub struct Placement {
     pub height: u32,
 }
 
+/// 図の等倍の大きさ（物理画素）。`window_scale` はウィンドウの画素数 / ポイント（Retina なら 2）。
+pub fn natural_size(raster: &Raster, window_scale: f64) -> (f64, f64) {
+    let (logical_w, logical_h) = raster.logical_size();
+    (logical_w * window_scale, logical_h * window_scale)
+}
+
 /// 等倍に対して、ウィンドウに収めるための倍率。`enlarge` が偽なら 1 を超えない。
 pub fn fit_factor(
     raster: &Raster,
@@ -24,13 +31,12 @@ pub fn fit_factor(
     window_scale: f64,
     enlarge: bool,
 ) -> f64 {
-    let (logical_w, logical_h) = raster.logical_size();
-    let (natural_w, natural_h) = (logical_w * window_scale, logical_h * window_scale);
+    let (natural_w, natural_h) = natural_size(raster, window_scale);
     let fit = (dst_width as f64 / natural_w).min(dst_height as f64 / natural_h);
     if enlarge { fit } else { fit.min(1.0) }
 }
 
-/// `window_scale` はウィンドウの画素数 / ポイント（Retina なら 2）。
+/// ウィンドウに合わせたときの位置と大きさ。
 pub fn placement(
     raster: &Raster,
     dst_width: u32,
@@ -38,8 +44,7 @@ pub fn placement(
     window_scale: f64,
     enlarge: bool,
 ) -> Placement {
-    let (logical_w, logical_h) = raster.logical_size();
-    let (natural_w, natural_h) = (logical_w * window_scale, logical_h * window_scale);
+    let (natural_w, natural_h) = natural_size(raster, window_scale);
     let fit = fit_factor(raster, dst_width, dst_height, window_scale, enlarge);
     let width = ((natural_w * fit).round() as u32).clamp(1, dst_width.max(1));
     let height = ((natural_h * fit).round() as u32).clamp(1, dst_height.max(1));
@@ -51,7 +56,7 @@ pub fn placement(
     }
 }
 
-/// `dst` は `dst_width * dst_height` 要素の 0x00RRGGBB。
+/// ウィンドウに合わせて貼る。`dst` は `dst_width * dst_height` 要素の 0x00RRGGBB。
 pub fn blit(
     raster: &Raster,
     dst: &mut [u32],
@@ -60,27 +65,50 @@ pub fn blit(
     window_scale: f64,
     enlarge: bool,
 ) {
+    let p = placement(raster, dst_width, dst_height, window_scale, enlarge);
+    let rect = Rect {
+        x: p.x as f64,
+        y: p.y as f64,
+        width: p.width as f64,
+        height: p.height as f64,
+    };
+    draw(raster, dst, dst_width, dst_height, rect);
+}
+
+/// 画像を `rect`（物理画素、ウィンドウからはみ出してよい）に描き、ウィンドウに入る部分だけを貼る。
+/// 縮小するときは覆う画素の平均、拡大するときは最も近い画素を使う。
+pub fn draw(raster: &Raster, dst: &mut [u32], dst_width: u32, dst_height: u32, rect: Rect) {
     dst.fill(BACKGROUND);
-    if raster.width == 0 || raster.height == 0 || dst_width == 0 || dst_height == 0 {
+    if raster.width == 0
+        || raster.height == 0
+        || dst_width == 0
+        || dst_height == 0
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+    {
         return;
     }
-    let p = placement(raster, dst_width, dst_height, window_scale, enlarge);
-    let kx = raster.width as f64 / p.width as f64;
-    let ky = raster.height as f64 / p.height as f64;
-    for ty in 0..p.height {
-        let (sy0, sy1) = span(ty, ky, raster.height);
-        let row = (p.y + ty) as usize * dst_width as usize;
-        for tx in 0..p.width {
-            let (sx0, sx1) = span(tx, kx, raster.width);
-            dst[row + (p.x + tx) as usize] = average(raster, sx0, sx1, sy0, sy1);
+    let kx = raster.width as f64 / rect.width;
+    let ky = raster.height as f64 / rect.height;
+    let visible = |start: f64, len: f64, limit: u32| {
+        let from = start.max(0.0).floor() as u32;
+        let to = ((start + len).min(limit as f64).ceil().max(0.0) as u32).min(limit);
+        from.min(to)..to
+    };
+    for dy in visible(rect.y, rect.height, dst_height) {
+        let (sy0, sy1) = span(dy as f64 - rect.y, ky, raster.height);
+        let row = dy as usize * dst_width as usize;
+        for dx in visible(rect.x, rect.width, dst_width) {
+            let (sx0, sx1) = span(dx as f64 - rect.x, kx, raster.width);
+            dst[row + dx as usize] = average(raster, sx0, sx1, sy0, sy1);
         }
     }
 }
 
-/// 出力の 1 画素が覆う元画像の範囲（半開区間、最低 1 画素）。
-fn span(t: u32, k: f64, limit: u32) -> (u32, u32) {
-    let start = ((t as f64 * k).floor() as u32).min(limit - 1);
-    let end = (((t + 1) as f64 * k).floor() as u32).clamp(start + 1, limit);
+/// 出力の 1 画素（画像の左上から `t` 画素目）が覆う元画像の範囲（半開区間、最低 1 画素）。
+fn span(t: f64, k: f64, limit: u32) -> (u32, u32) {
+    let start = ((t * k).floor().max(0.0) as u32).min(limit - 1);
+    let end = (((t + 1.0) * k).floor().max(0.0) as u32).clamp(start + 1, limit);
     (start, end)
 }
 
@@ -211,6 +239,41 @@ mod tests {
         let mut dst = vec![0u32; 1];
         blit(&r, &mut dst, 1, 1, 1.0, false);
         assert_eq!(dst, vec![0x123456]);
+    }
+
+    #[test]
+    fn draw_crops_an_image_larger_than_the_window() {
+        // 左が黒、右が白の 2x1 画像を 8x2 に拡大し、左に 2 画素ずらして 4x2 のウィンドウに描く。
+        let r = raster(2, 1, 1.0, vec![0, 0, 0, 255, 255, 255, 255, 255]);
+        let mut dst = vec![0u32; 4 * 2];
+        let rect = Rect {
+            x: -2.0,
+            y: 0.0,
+            width: 8.0,
+            height: 2.0,
+        };
+        draw(&r, &mut dst, 4, 2, rect);
+        let row = vec![0x000000, 0x000000, 0xFFFFFF, 0xFFFFFF];
+        assert_eq!(dst, [row.clone(), row].concat());
+    }
+
+    #[test]
+    fn draw_outside_the_window_leaves_background() {
+        let r = solid(2, 2, 1.0, [0, 0, 0, 255]);
+        let mut dst = vec![0u32; 4];
+        draw(
+            &r,
+            &mut dst,
+            2,
+            2,
+            Rect {
+                x: 5.0,
+                y: 0.0,
+                width: 2.0,
+                height: 2.0,
+            },
+        );
+        assert_eq!(dst, vec![BACKGROUND; 4]);
     }
 
     #[test]

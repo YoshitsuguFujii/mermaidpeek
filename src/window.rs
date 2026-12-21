@@ -1,5 +1,8 @@
 //! 図を表示するウィンドウ。
 //!
+//! どちらのモードでも、Cmd + + / Cmd + - で拡大・縮小、Cmd + 0 でウィンドウに合わせ、
+//! ドラッグ・スクロールで表示範囲を動かす（トラックパッドのピンチでも拡大・縮小する）。
+//!
 //! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q（Ctrl+W、Ctrl+Q も）で閉じる。図はウィンドウに合わせて
 //!   拡大・縮小する（タイル型のウィンドウマネージャーで大きく配置されたときも図が小さいままにならない）。
 //! - 一時表示: 枠の目立たない最前面のウィンドウ。上記に加えて ESC と、ウィンドウの外のクリック
@@ -12,13 +15,14 @@ use std::rc::Rc;
 use anyhow::{Result, anyhow};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::blit;
 use crate::render::Raster;
+use crate::view::{self, View};
 
 /// 表示モード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,8 +129,11 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
         raster,
         rerender: Some(rerender),
         policy: ClosePolicy::new(options.mode),
+        view: View::new(options.mode == Mode::Normal),
         options,
         modifiers: ModifiersState::empty(),
+        drag_from: None,
+        cursor: (0.0, 0.0),
         state: None,
         closed: None,
         error: None,
@@ -182,12 +189,34 @@ struct App {
     options: ViewOptions,
     policy: ClosePolicy,
     modifiers: ModifiersState,
+    view: View,
+    /// 左ボタンを押しているあいだの、直前のカーソル位置（物理画素）。
+    drag_from: Option<(f64, f64)>,
+    cursor: (f64, f64),
     state: Option<WindowState>,
     closed: Option<CloseReason>,
     error: Option<anyhow::Error>,
 }
 
 impl App {
+    /// 図の等倍の大きさとウィンドウの大きさ（物理画素）。ウィンドウが無ければ None。
+    fn geometry(&self) -> Option<((f64, f64), (f64, f64))> {
+        let state = self.state.as_ref()?;
+        let size = state.window.inner_size();
+        let natural = blit::natural_size(&self.raster, state.window.scale_factor());
+        Some((natural, (size.width as f64, size.height as f64)))
+    }
+
+    /// 表示の状態を変えて描き直す。
+    fn update_view(&mut self, change: impl FnOnce(&mut View, (f64, f64), (f64, f64))) {
+        if let Some((natural, window)) = self.geometry() {
+            change(&mut self.view, natural, window);
+            if let Some(state) = &self.state {
+                state.window.request_redraw();
+            }
+        }
+    }
+
     fn close(&mut self, event_loop: &ActiveEventLoop, reason: CloseReason) {
         if self.closed.is_none() {
             self.closed = Some(reason);
@@ -248,7 +277,8 @@ impl App {
                     .with_title_hidden(true)
                     .with_titlebar_buttons_hidden(true)
                     .with_fullsize_content_view(true)
-                    .with_movable_by_window_background(true);
+                    // ドラッグは表示範囲の移動に使うので、背景のドラッグでウィンドウを動かさない。
+                    .with_movable_by_window_background(false);
             }
         }
         attrs
@@ -271,10 +301,12 @@ impl App {
             .buffer_mut()
             .map_err(|e| anyhow!("failed to get the drawing buffer: {e}"))?;
         let window_scale = state.window.scale_factor();
-        let enlarge = self.options.mode == Mode::Normal;
-        let fit = blit::fit_factor(&self.raster, w.get(), h.get(), window_scale, enlarge);
+        let window = (w.get() as f64, h.get() as f64);
+        let zoom = self
+            .view
+            .zoom(blit::natural_size(&self.raster, window_scale), window);
         // 図の 1 単位あたりに要る画素数が手元の画像より多ければ、余裕を持たせて描き直す。
-        let needed = (window_scale * fit) as f32;
+        let needed = (window_scale * zoom) as f32;
         if let Some(scale) = rerender_scale(needed, self.raster.scale, self.raster.limited)
             && let Some(rerender) = self.rerender.as_mut()
         {
@@ -287,14 +319,10 @@ impl App {
                 }
             }
         }
-        blit::blit(
-            &self.raster,
-            &mut buffer,
-            w.get(),
-            h.get(),
-            window_scale,
-            enlarge,
-        );
+        let rect = self
+            .view
+            .image_rect(blit::natural_size(&self.raster, window_scale), window);
+        blit::draw(&self.raster, &mut buffer, w.get(), h.get(), rect);
         buffer
             .present()
             .map_err(|e| anyhow!("failed to present the drawing buffer: {e}"))?;
@@ -354,7 +382,39 @@ impl ApplicationHandler for App {
             } => {
                 if let Some(reason) = self.policy.on_key(&logical_key, self.modifiers) {
                     self.close(event_loop, reason);
+                } else if let Some(command) = view::command_for_key(&logical_key, self.modifiers) {
+                    self.update_view(|v, n, w| v.apply(command, n, w));
                 }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.drag_from = (state == ElementState::Pressed).then_some(self.cursor);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = (position.x, position.y);
+                if let Some((x0, y0)) = self.drag_from {
+                    let (dx, dy) = (position.x - x0, position.y - y0);
+                    self.drag_from = Some(self.cursor);
+                    self.update_view(|v, n, w| v.pan(dx, dy, n, w));
+                }
+            }
+            WindowEvent::CursorLeft { .. } => self.drag_from = None,
+            WindowEvent::MouseWheel { delta, .. } => {
+                let scale = self.state.as_ref().map_or(1.0, |s| s.window.scale_factor());
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (
+                        View::line_scroll_pixels(x as f64, scale),
+                        View::line_scroll_pixels(y as f64, scale),
+                    ),
+                    MouseScrollDelta::PixelDelta(p) => (p.x, p.y),
+                };
+                self.update_view(|v, n, w| v.pan(dx, dy, n, w));
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                self.update_view(|v, n, w| v.zoom_by(1.0 + delta, n, w));
             }
             WindowEvent::Focused(focused) => {
                 if let Some(reason) = self.policy.on_focus(focused) {
