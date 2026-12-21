@@ -86,6 +86,10 @@ pub struct ViewOptions {
 pub fn run(raster: Raster, options: ViewOptions) -> Result<CloseReason> {
     #[cfg(target_os = "macos")]
     let previous_app = crate::macos::PreviousApp::capture();
+    // ウィンドウを閉じた後に入力メソッドが出す無害なログを、呼び出し元のターミナルに残さない。
+    // ほかの出力（本当のエラーを含む）はそのまま流す。プロセスの終了前に外して流し切る。
+    #[cfg(target_os = "macos")]
+    let stderr_filter = crate::macos::StderrFilter::install();
 
     let mut builder = EventLoop::builder();
     #[cfg(target_os = "macos")]
@@ -115,13 +119,19 @@ pub fn run(raster: Raster, options: ViewOptions) -> Result<CloseReason> {
     event_loop
         .run_app(&mut app)
         .map_err(|e| anyhow!("window event loop failed: {e}"))?;
-    if let Some(error) = app.error {
+    let reason = app.closed.unwrap_or(CloseReason::Dismissed);
+    let mode = app.options.mode;
+    let error = app.error.take();
+    // ウィンドウ関係のオブジェクトを片付けてから、つなぎ替えを外す。
+    drop(app);
+    #[cfg(target_os = "macos")]
+    drop(stderr_filter);
+    if let Some(error) = error {
         return Err(error);
     }
-    let reason = app.closed.unwrap_or(CloseReason::Dismissed);
 
     #[cfg(target_os = "macos")]
-    if app.options.mode == Mode::Transient && reason == CloseReason::Dismissed {
+    if mode == Mode::Transient && reason == CloseReason::Dismissed {
         // 外側をクリックして閉じたときは、クリックした先がすでに前面にあるので戻さない。
         previous_app.reactivate();
     }

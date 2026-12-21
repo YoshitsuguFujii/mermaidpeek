@@ -22,3 +22,90 @@ impl PreviousApp {
         }
     }
 }
+
+/// macOS の入力メソッド（InputMethodKit）が、ウィンドウを閉じた後に標準エラーへ書く
+/// 「error messaging the mach port for IMKCFRunLoopWakeUpReliable」の行だけを取り除く。
+///
+/// この行は動作に影響しないが、呼び出し元のターミナルに毎回残る。
+/// 標準エラーをパイプにつなぎ替え、この行以外はそのまま元の標準エラーへ流す。
+pub struct StderrFilter {
+    original: libc::c_int,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl StderrFilter {
+    /// つなぎ替えに失敗したときは何もせず None を返す（標準エラーはそのまま）。
+    pub fn install() -> Option<Self> {
+        // SAFETY: 標準エラー（fd 2）の複製とパイプの作成だけを行い、失敗時は作ったものを閉じる。
+        unsafe {
+            let original = libc::dup(libc::STDERR_FILENO);
+            if original < 0 {
+                return None;
+            }
+            let mut fds = [0 as libc::c_int; 2];
+            if libc::pipe(fds.as_mut_ptr()) != 0 {
+                libc::close(original);
+                return None;
+            }
+            let (read_end, write_end) = (fds[0], fds[1]);
+            if libc::dup2(write_end, libc::STDERR_FILENO) < 0 {
+                libc::close(read_end);
+                libc::close(write_end);
+                libc::close(original);
+                return None;
+            }
+            libc::close(write_end);
+            let forward = libc::dup(original);
+            let reader = std::thread::spawn(move || {
+                use std::io::{BufRead, Write};
+                use std::os::fd::FromRawFd;
+                let input = std::io::BufReader::new(std::fs::File::from_raw_fd(read_end));
+                let mut out = std::fs::File::from_raw_fd(forward);
+                for line in input.split(b'\n') {
+                    let Ok(line) = line else { break };
+                    if is_imk_noise(&line) {
+                        continue;
+                    }
+                    let _ = out.write_all(&line);
+                    let _ = out.write_all(b"\n");
+                }
+            });
+            Some(Self {
+                original,
+                reader: Some(reader),
+            })
+        }
+    }
+}
+
+impl Drop for StderrFilter {
+    fn drop(&mut self) {
+        // 標準エラーを元に戻すとパイプの書き込み側が閉じ、読み取り側のスレッドが残りを流して終わる。
+        // SAFETY: install で複製した fd を fd 2 に戻して閉じるだけ。
+        unsafe {
+            libc::dup2(self.original, libc::STDERR_FILENO);
+            libc::close(self.original);
+        }
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+fn is_imk_noise(line: &[u8]) -> bool {
+    const NEEDLE: &[u8] = b"error messaging the mach port for IMKCFRunLoopWakeUpReliable";
+    line.windows(NEEDLE.len()).any(|w| w == NEEDLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_imk_noise;
+
+    #[test]
+    fn matches_only_the_input_method_line() {
+        assert!(is_imk_noise(
+            b"2026-12-21 22:15:01.920 mermaidpeek[9728:5203149] error messaging the mach port for IMKCFRunLoopWakeUpReliable"
+        ));
+        assert!(!is_imk_noise(b"mermaidpeek: failed to open a window: error messaging"));
+    }
+}

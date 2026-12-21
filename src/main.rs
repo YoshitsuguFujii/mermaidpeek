@@ -35,7 +35,7 @@ fn run(args: &Args) -> anyhow::Result<ExitCode> {
         print!("{}", source::format_list(&input.diagrams));
         std::io::stdout().flush()?;
         return Ok(if input.diagrams.is_empty() {
-            ExitCode::FAILURE
+            ExitCode::from(EXIT_USAGE)
         } else {
             ExitCode::SUCCESS
         });

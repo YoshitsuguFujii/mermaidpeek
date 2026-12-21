@@ -26,6 +26,10 @@ mermaidpeek --check notes.md:42         # ウィンドウを開かずに描け�
 
 どちらのモードでも、コマンドはウィンドウを閉じるまで戻りません。
 
+macOS では、ウィンドウを閉じた後に入力メソッドが標準エラーへ
+`error messaging the mach port for IMKCFRunLoopWakeUpReliable` という行を書くことがあります。
+動作には影響しないので、mermaidpeek はこの行だけを取り除き、ほかの出力はそのまま出します。
+
 ### 表示する図の指定
 
 複数の AI セッションを並行して使っても取り違えないよう、「最後に描いた図」のような
