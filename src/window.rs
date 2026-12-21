@@ -120,6 +120,7 @@ pub fn run(raster: Raster, options: ViewOptions) -> Result<CloseReason> {
         .run_app(&mut app)
         .map_err(|e| anyhow!("window event loop failed: {e}"))?;
     let reason = app.closed.unwrap_or(CloseReason::Dismissed);
+    #[cfg(target_os = "macos")]
     let mode = app.options.mode;
     let error = app.error.take();
     // ウィンドウ関係のオブジェクトを片付けてから、つなぎ替えを外す。
