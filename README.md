@@ -65,6 +65,28 @@ cargo build --release
 ./target/release/mermaidpeek --help
 ```
 
+### macOS のアプリとして入れる
+
+`cargo build` で作った素の実行ファイルは、macOS からはバンドル ID の無いアプリに見えます。
+そのため AeroSpace などからアプリを指定できず、アプリ切り替え（Cmd+Tab）には汎用の「exec」アイコンで出ます。
+`.app` にまとめると、バンドル ID `com.yoshitsugufujii.mermaidpeek` を持つアプリになります。
+
+```sh
+scripts/bundle-macos.sh --install ~/bin   # target/release/mermaidpeek.app を作り、~/bin/mermaidpeek を置く
+```
+
+`~/bin/mermaidpeek` は `.app` の中の実行ファイルを呼ぶだけのスクリプトなので、CLI としての使い方は変わりません。
+一時表示はどちらの入れ方でも Dock とアプリ切り替えに出ません。
+
+AeroSpace で通常表示のウィンドウを浮かせる設定の例:
+
+```toml
+[[on-window-detected]]
+if = 'test %{app-bundle-id} = com.yoshitsugufujii.mermaidpeek'   # .app にしたとき
+# if = 'test %{app-name} = mermaidpeek'                          # 素の実行ファイルのとき
+run = 'layout floating'
+```
+
 ## ライセンス
 
 mermaidpeek は MIT ライセンスです（[LICENSE](LICENSE)）。
