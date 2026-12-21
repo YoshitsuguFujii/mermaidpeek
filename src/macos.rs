@@ -1,7 +1,30 @@
 //! macOS だけで使う処理。
 
+use objc2::{AnyThread, MainThreadMarker};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSImage, NSRunningApplication, NSWorkspace,
+};
+use objc2_foundation::NSData;
+
+/// アプリのアイコン（assets/icon.svg から scripts/make-icon.py で作ったもの）。
+const ICON_ICNS: &[u8] = include_bytes!("../assets/mermaidpeek.icns");
+
+/// Dock とアプリ切り替えに出すアイコンを設定する。
+/// `.app` に入れずに実行したときも、汎用の「exec」アイコンの代わりにこのアイコンが出る。
+/// メインスレッドで、ウィンドウの作成後（NSApplication の初期化後）に呼ぶ。
+pub fn set_app_icon() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(ICON_ICNS);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: メインスレッドで、有効な NSImage を渡している。
+    unsafe { app.setApplicationIconImage(Some(&image)) };
+}
 
 /// 起動時に前面にあったアプリ（呼び出し元のターミナルなど）。
 pub struct PreviousApp(Option<Retained<NSRunningApplication>>);

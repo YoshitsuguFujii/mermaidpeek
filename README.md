@@ -76,7 +76,11 @@ scripts/bundle-macos.sh --install ~/bin   # target/release/mermaidpeek.app を�
 ```
 
 `~/bin/mermaidpeek` は `.app` の中の実行ファイルを呼ぶだけのスクリプトなので、CLI としての使い方は変わりません。
-一時表示はどちらの入れ方でも Dock とアプリ切り替えに出ません。
+通常表示は Dock とアプリ切り替えに出て、一時表示はどちらの入れ方でも出ません。
+
+アイコンは `assets/icon.svg` から作った `assets/mermaidpeek.icns` です。
+`.app` に入れたときはこのファイルを使い、素の実行ファイルのときは起動時に同じアイコンを設定します。
+SVG を変えたら `python3 scripts/make-icon.py` で作り直します（`cargo install resvg` が必要）。
 
 AeroSpace で通常表示のウィンドウを浮かせる設定の例:
 

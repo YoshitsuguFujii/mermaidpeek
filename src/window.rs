@@ -281,6 +281,10 @@ impl ApplicationHandler for App {
             Ok(s) => s,
             Err(e) => return self.fail(event_loop, anyhow!("failed to create a drawing surface: {e}")),
         };
+        #[cfg(target_os = "macos")]
+        if self.options.mode == Mode::Normal {
+            crate::macos::set_app_icon();
+        }
         window.focus_window();
         window.request_redraw();
         self.state = Some(WindowState { window, surface });

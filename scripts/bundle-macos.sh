@@ -38,7 +38,7 @@ app="$root/target/release/mermaidpeek.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/target/release/mermaidpeek" "$app/Contents/MacOS/mermaidpeek"
-cp "$root/LICENSE" "$root/THIRD_PARTY_LICENSES.md" "$app/Contents/Resources/"
+cp "$root/LICENSE" "$root/THIRD_PARTY_LICENSES.md" "$root/assets/mermaidpeek.icns" "$app/Contents/Resources/"
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,6 +51,8 @@ cat >"$app/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>
     <string>mermaidpeek</string>
     <key>CFBundleExecutable</key>
+    <string>mermaidpeek</string>
+    <key>CFBundleIconFile</key>
     <string>mermaidpeek</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
