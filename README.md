@@ -60,12 +60,29 @@ cargo build --release
 ./target/release/mermaidpeek --help
 ```
 
-## 依存ライブラリのライセンス（macOS 向けビルド、2026-12-21 時点）
+## ライセンス
 
-依存は 234 クレートで、GPL・LGPL・AGPL・EPL のものはありません。
+mermaidpeek は MIT ライセンスです（[LICENSE](LICENSE)）。
 
-- MIT / Apache-2.0 / Zlib / BSD / Unicode-3.0 などの許容的なライセンスがほとんど
-- MPL-2.0: `cssparser`、`cssparser-macros`、`dtoa-short`（ファイル単位のコピーレフト。改変せずに使う限り、このリポジトリのコードに義務は及ばない）
-- merman 本体は MIT OR Apache-2.0。EPL-2.0 の ELK レイアウトは `layout-elk` / `layout-mermaid-legacy` を有効にしたときだけ入るので、ここでは使っていない
+### 依存ライブラリのライセンス表示（バイナリを配布するとき）
 
-一覧は `cargo metadata --filter-platform aarch64-apple-darwin` で作れます。
+配布するバイナリには、依存クレートのライセンス表示を同梱します。
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) がその一覧で、次の 2 つをまとめています。
+
+- macOS 向けビルドにリンクされる全クレート（2026-12-21 時点で 211 個）のライセンス本文と、各クレートの入手先（`cargo-about` で生成）
+- merman のクレートが同梱している表示（Mermaid、d3、Rough.js などから翻訳・複製したコードのライセンス）
+
+依存を変えたら作り直してコミットします。
+
+```sh
+cargo install cargo-about --locked --features cli
+./scripts/third-party-licenses.sh
+```
+
+配布するときの方針:
+
+- `LICENSE` と `THIRD_PARTY_LICENSES.md` をバイナリと一緒に配る（アーカイブや `.app` の Resources に入れる）
+- 依存に GPL・LGPL・AGPL・EPL のものはない。`about.toml` の許可リストに無いライセンスの依存が入ると、生成が失敗して気づける
+- MPL-2.0 の 3 クレート（`cssparser`、`cssparser-macros`、`dtoa-short`）は改変せずに使う。ソースの入手先は一覧に書いてある。改変する場合は、そのファイルのソースを MPL-2.0 で公開する必要がある
+- merman の EPL-2.0 の ELK レイアウト（`layout-elk` / `layout-mermaid-legacy`）は有効にしない
+- フォントは同梱しない。ヒラギノなどは実行時に利用者の Mac にあるものを読むだけなので、再配布にあたらない。merman の `bundled-fonts` も有効にしていない。将来フォントを同梱する場合は、Noto Sans JP（SIL OFL 1.1）のように再配布できるものを選び、その条文も同梱する
