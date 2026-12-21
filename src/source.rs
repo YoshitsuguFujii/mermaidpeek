@@ -32,6 +32,17 @@ pub struct Diagram {
 }
 
 impl Diagram {
+    /// `--list` の 1 行（改行なし）: 番号<TAB>開始行-終了行<TAB>説明。
+    pub fn list_row(&self) -> String {
+        format!(
+            "{}\t{}-{}\t{}",
+            self.index,
+            self.start_line,
+            self.end_line,
+            self.summary()
+        )
+    }
+
     /// 一覧表示用の短い説明。最初の意味のある行（図の種類の宣言など）を返す。
     pub fn summary(&self) -> String {
         let mut in_front_matter = false;
@@ -96,14 +107,17 @@ impl fmt::Display for SelectError {
                     "the input has {} Mermaid diagrams; choose one with --index N or --line L (or FILE:LINE)",
                     diagrams.len()
                 )?;
-                write!(f, "{}", format_list(diagrams))
+                write!(f, "{}", format_list(diagrams).trim_end())
             }
             SelectError::IndexOutOfRange { index, count } => {
-                write!(f, "--index {index} is out of range: the input has {count} diagram(s)")
+                write!(
+                    f,
+                    "--index {index} is out of range: the input has {count} diagram(s)"
+                )
             }
             SelectError::NoDiagramAtLine { line, diagrams } => {
                 writeln!(f, "no Mermaid diagram contains line {line}")?;
-                write!(f, "{}", format_list(diagrams))
+                write!(f, "{}", format_list(diagrams).trim_end())
             }
         }
     }
@@ -113,17 +127,7 @@ impl std::error::Error for SelectError {}
 
 /// `--list` と同じ形式の一覧。各行は「番号<TAB>開始行-終了行<TAB>説明」。
 pub fn format_list(diagrams: &[Diagram]) -> String {
-    let mut out = String::new();
-    for d in diagrams {
-        out.push_str(&format!(
-            "{}\t{}-{}\t{}\n",
-            d.index,
-            d.start_line,
-            d.end_line,
-            d.summary()
-        ));
-    }
-    out
+    diagrams.iter().map(|d| d.list_row() + "\n").collect()
 }
 
 /// 拡張子と中身から入力の形式を決める。
@@ -177,7 +181,9 @@ struct OpenFence {
     body: Vec<String>,
 }
 
-/// CommonMark のフェンス付きコードブロックのうち、情報文字列の最初の語が `mermaid` のものを取り出す。
+/// CommonMark のフェンス付きコードブロックのうち、言語が mermaid のものを取り出す。
+/// 言語は情報文字列の最初の語から先頭の `{` と `.` を除き、`{`・`}`・`,` より前を大文字・小文字を区別せずに比べる
+/// （`mermaid`、`Mermaid`、`{mermaid}`、`{.mermaid}`、`mermaid{caption=x}` を受け付ける）。
 /// 他の言語のコードブロックの中にある ```mermaid は図として扱わない。
 fn extract_markdown(text: &str) -> Vec<Diagram> {
     let mut diagrams = Vec::new();
@@ -286,13 +292,15 @@ pub fn select(diagrams: &[Diagram], selector: Selector) -> Result<&Diagram, Sele
                 Err(SelectError::Ambiguous(diagrams.to_vec()))
             }
         }
-        Selector::Index(index) => diagrams
-            .iter()
-            .find(|d| d.index == index)
-            .ok_or(SelectError::IndexOutOfRange {
-                index,
-                count: diagrams.len(),
-            }),
+        Selector::Index(index) => {
+            diagrams
+                .iter()
+                .find(|d| d.index == index)
+                .ok_or(SelectError::IndexOutOfRange {
+                    index,
+                    count: diagrams.len(),
+                })
+        }
         Selector::Line(line) => diagrams
             .iter()
             .find(|d| d.start_line <= line && line <= d.end_line)
@@ -393,11 +401,26 @@ sequenceDiagram
     fn auto_format_uses_extension_then_content() {
         let md = Path::new("a.md");
         let mmd = Path::new("a.mmd");
-        assert_eq!(resolve_format(InputFormat::Auto, Some(md), "graph TD"), InputFormat::Markdown);
-        assert_eq!(resolve_format(InputFormat::Auto, Some(mmd), DOC), InputFormat::Mermaid);
-        assert_eq!(resolve_format(InputFormat::Auto, None, DOC), InputFormat::Markdown);
-        assert_eq!(resolve_format(InputFormat::Auto, None, "graph TD\nA-->B"), InputFormat::Mermaid);
-        assert_eq!(resolve_format(InputFormat::Mermaid, Some(md), DOC), InputFormat::Mermaid);
+        assert_eq!(
+            resolve_format(InputFormat::Auto, Some(md), "graph TD"),
+            InputFormat::Markdown
+        );
+        assert_eq!(
+            resolve_format(InputFormat::Auto, Some(mmd), DOC),
+            InputFormat::Mermaid
+        );
+        assert_eq!(
+            resolve_format(InputFormat::Auto, None, DOC),
+            InputFormat::Markdown
+        );
+        assert_eq!(
+            resolve_format(InputFormat::Auto, None, "graph TD\nA-->B"),
+            InputFormat::Mermaid
+        );
+        assert_eq!(
+            resolve_format(InputFormat::Mermaid, Some(md), DOC),
+            InputFormat::Mermaid
+        );
     }
 
     #[test]
@@ -432,7 +455,10 @@ sequenceDiagram
         let msg = err.to_string();
         assert!(msg.contains("2 Mermaid diagrams"), "{msg}");
         assert!(msg.contains("1\t3-6\tflowchart TD"), "{msg}");
-        assert!(matches!(select(&[], Selector::Only), Err(SelectError::NoDiagram)));
+        assert!(matches!(
+            select(&[], Selector::Only),
+            Err(SelectError::NoDiagram)
+        ));
         let one = extract("graph TD", InputFormat::Mermaid);
         assert_eq!(select(&one, Selector::Only).unwrap().index, 1);
     }
@@ -451,11 +477,91 @@ sequenceDiagram
     #[test]
     fn split_path_line_prefers_existing_file() {
         let none = |_: &Path| false;
-        assert_eq!(split_path_line("notes.md:42", none), (PathBuf::from("notes.md"), Some(42)));
-        assert_eq!(split_path_line("notes.md", none), (PathBuf::from("notes.md"), None));
-        assert_eq!(split_path_line("notes.md:0", none), (PathBuf::from("notes.md:0"), None));
+        assert_eq!(
+            split_path_line("notes.md:42", none),
+            (PathBuf::from("notes.md"), Some(42))
+        );
+        assert_eq!(
+            split_path_line("notes.md", none),
+            (PathBuf::from("notes.md"), None)
+        );
+        assert_eq!(
+            split_path_line("notes.md:0", none),
+            (PathBuf::from("notes.md:0"), None)
+        );
         assert_eq!(split_path_line(":5", none), (PathBuf::from(":5"), None));
         let all = |_: &Path| true;
-        assert_eq!(split_path_line("weird:42", all), (PathBuf::from("weird:42"), None));
+        assert_eq!(
+            split_path_line("weird:42", all),
+            (PathBuf::from("weird:42"), None)
+        );
+    }
+
+    #[test]
+    fn rejects_fences_that_commonmark_does_not_open() {
+        // 4 個以上の空白で字下げした行、2 本だけのフェンス、情報文字列にバッククォートを含むフェンス。
+        for text in [
+            "    ```mermaid\ngraph TD\n    ```\n",
+            "``mermaid\ngraph TD\n``\n",
+            "```mermaid `x`\ngraph TD\n```\n",
+        ] {
+            assert!(extract(text, InputFormat::Markdown).is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn closing_fence_needs_only_fence_characters_and_small_indent() {
+        // 情報文字列の付いた行と、4 個以上字下げした行は閉じるフェンスにならない。
+        let text = "```text\n```mermaid\n    ```\n```\n";
+        assert!(extract(text, InputFormat::Markdown).is_empty());
+        let text = "```mermaid\ngraph TD\n```rust\n```\n";
+        let d = extract(text, InputFormat::Markdown);
+        assert_eq!(d[0].source, "graph TD\n```rust\n");
+    }
+
+    #[test]
+    fn info_string_variants() {
+        let text = "```{.mermaid}\ngraph LR\n```\n";
+        assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
+    }
+
+    #[test]
+    fn auto_format_covers_every_extension_case_insensitively() {
+        for name in ["a.markdown", "a.mdx", "a.mdown", "a.mkd", "A.MD"] {
+            assert_eq!(
+                resolve_format(InputFormat::Auto, Some(Path::new(name)), "graph TD"),
+                InputFormat::Markdown,
+                "{name}"
+            );
+        }
+        for name in ["a.mermaid", "A.MMD"] {
+            assert_eq!(
+                resolve_format(InputFormat::Auto, Some(Path::new(name)), DOC),
+                InputFormat::Mermaid,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn line_just_outside_a_diagram_selects_nothing() {
+        let d = extract(DOC, InputFormat::Markdown);
+        for line in [2, 7, 13, 18] {
+            assert!(
+                matches!(
+                    select(&d, Selector::Line(line)),
+                    Err(SelectError::NoDiagramAtLine { .. })
+                ),
+                "line {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_path_line_accepts_line_one() {
+        assert_eq!(
+            split_path_line("a.md:1", |_| false),
+            (PathBuf::from("a.md"), Some(1))
+        );
     }
 }

@@ -3,7 +3,7 @@
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::Parser;
 
 use crate::source::{self, Diagram, InputFormat, Selector};
@@ -73,6 +73,18 @@ fn parse_scale(s: &str) -> Result<f32, String> {
     }
 }
 
+/// 使い方の誤り（引数の組み合わせ、入力が無い）。読み込みの失敗とは終了コードを分けるため型にする。
+#[derive(Debug)]
+pub struct UsageError(pub String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
 /// 読み込んだ入力。
 #[derive(Debug)]
 pub struct Input {
@@ -105,14 +117,22 @@ pub fn load_input(args: &Args, stdin: &mut dyn Read, stdin_is_terminal: bool) ->
         }
     };
     if line_from_path.is_some() && (args.line.is_some() || args.index.is_some()) {
-        bail!("FILE:LINE cannot be combined with --line or --index");
+        return Err(
+            UsageError("FILE:LINE cannot be combined with --line or --index".into()).into(),
+        );
     }
 
     let text = match &path {
-        Some(p) => std::fs::read_to_string(p).with_context(|| format!("failed to read {}", p.display()))?,
+        Some(p) => {
+            std::fs::read_to_string(p).with_context(|| format!("failed to read {}", p.display()))?
+        }
         None => {
             if args.input.is_none() && stdin_is_terminal {
-                bail!("no input: pass a file, or pipe a diagram into standard input (see --help)");
+                return Err(UsageError(
+                    "no input: pass a file, or pipe a diagram into standard input (see --help)"
+                        .into(),
+                )
+                .into());
             }
             let mut buf = String::new();
             stdin
@@ -167,6 +187,20 @@ mod tests {
     }
 
     #[test]
+    fn scale_accepts_only_the_documented_range() {
+        assert!(parse_scale("0.25").is_ok());
+        assert!(parse_scale("8").is_ok());
+        assert!(parse_scale("0.24").is_err());
+        assert!(parse_scale("8.01").is_err());
+        assert!(parse_scale("two").is_err());
+    }
+
+    #[test]
+    fn list_conflicts_with_check() {
+        assert!(Args::try_parse_from(["mermaidpeek", "--list", "--check", "a.md"]).is_err());
+    }
+
+    #[test]
     fn reads_stdin_when_piped() {
         let a = args(&["--transient"]);
         let mut stdin = "graph TD\nA-->B\n".as_bytes();
@@ -181,6 +215,7 @@ mod tests {
     fn refuses_terminal_stdin_without_input() {
         let a = args(&[]);
         let err = load_input(&a, &mut "".as_bytes(), true).unwrap_err();
+        assert!(err.is::<UsageError>());
         assert!(err.to_string().contains("no input"));
     }
 
@@ -211,8 +246,23 @@ mod tests {
         assert_eq!(input.path.as_deref(), Some(file.as_path()));
         assert_eq!(input.selector, Selector::Line(3));
         assert_eq!(input.label(), "notes.md");
-        let err = load_input(&args(&["-n", "1", &arg]), &mut "".as_bytes(), true).unwrap_err();
-        assert!(err.to_string().contains("cannot be combined"));
+        for extra in [["-n", "1"], ["-l", "3"]] {
+            let err = load_input(&args(&[extra[0], extra[1], &arg]), &mut "".as_bytes(), true)
+                .unwrap_err();
+            assert!(err.is::<UsageError>(), "{err}");
+            assert!(err.to_string().contains("cannot be combined"));
+        }
+        let missing = dir.join("missing.md");
+        let err = load_input(
+            &args(&[missing.to_str().unwrap()]),
+            &mut "".as_bytes(),
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            !err.is::<UsageError>(),
+            "a read failure is not a usage error"
+        );
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_dir(&dir).unwrap();
     }

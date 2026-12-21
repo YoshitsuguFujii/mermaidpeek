@@ -2,10 +2,10 @@
 # 配布物に同梱するサードパーティのライセンス表示を THIRD_PARTY_LICENSES.md に書き出す。
 #
 # 1. cargo-about で、macOS 向けビルドに入るクレートのライセンス本文を集める。
-# 2. merman のクレートが同梱している THIRD_PARTY_NOTICES.md と THIRD_PARTY_LICENSES/ を
-#    （Mermaid、d3 などから翻訳・複製したコードの表示）後ろに付け足す。
+# 2. リンクされるクレートのうち THIRD_PARTY_NOTICES.md と THIRD_PARTY_LICENSES/ を同梱しているもの
+#    （いまは merman のクレート。Mermaid、d3 などから翻訳・複製したコードの表示）を後ろに付け足す。
 #
-# 依存を変えたら実行し直してコミットする。必要なもの: cargo-about (cargo install cargo-about --features cli)
+# 依存を変えたら実行し直してコミットする（手順は README の「ライセンス」）。
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,19 +14,39 @@ cd "$root"
 
 cargo about generate --locked --offline licenses/about.hbs -o "$out"
 
+# about.toml の 2 つのターゲットで同じクレートが 2 回載ることがあるので、各「Used by」の重複行を除く。
+python3 - "$out" <<'PY'
+import sys
+path = sys.argv[1]
+out, seen = [], None
+for line in open(path, encoding="utf-8").read().split("\n"):
+    if line == "Used by:":
+        seen = set()
+    elif seen is not None and line.startswith("- "):
+        if line in seen:
+            continue
+        seen.add(line)
+    elif seen is not None and line.startswith("```"):
+        seen = None
+    out.append(line)
+open(path, "w", encoding="utf-8").write("\n".join(out))
+PY
+
 {
     echo
-    echo "# Notices included in merman crates"
+    echo "# Notices included in dependency crates"
     echo
-    echo "The merman crates translate or copy code from other projects. Their notices and"
-    echo "license texts are reproduced below as shipped in each crate."
+    echo "Some crates (currently the merman crates) translate or copy code from other projects."
+    echo "Their notices and license texts are reproduced below as shipped in each crate."
 } >>"$out"
 
 # cargo metadata は使われない任意の依存も含めるので、実際にリンクされるクレートは cargo tree で決める。
-linked="$(cargo tree --locked --offline -e normal --target aarch64-apple-darwin --prefix none --format '{p}' |
-    awk '{print $1 "\t" substr($2, 2)}' | LC_ALL=C sort -u)"
+# 対象のターゲットは about.toml の targets と同じにする。
+linked="$(for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    cargo tree --locked --offline -e normal --target "$target" --prefix none --format '{p}'
+done | awk '{print $1 "\t" substr($2, 2)}' | LC_ALL=C sort -u)"
 
-cargo metadata --locked --offline --format-version 1 --filter-platform aarch64-apple-darwin |
+cargo metadata --locked --offline --format-version 1 |
     LINKED="$linked" python3 -c '
 import json, sys, os
 m = json.load(sys.stdin)
@@ -52,6 +72,8 @@ for p in sorted(m["packages"], key=lambda p: p["name"]):
                     echo
                     echo '```text'
                     cat "$f"
+                    # 末尾に改行の無いファイルでも、閉じる ``` を行頭に置く。
+                    [ -n "$(tail -c 1 "$f")" ] && echo
                     echo '```'
                 done
             fi

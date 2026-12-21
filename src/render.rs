@@ -50,7 +50,7 @@ pub fn default_font_candidates() -> Vec<PathBuf> {
 
 /// 計測と描画で共有するフォントを読み込む。
 ///
-/// 指定も候補も見つからないときは、OS のフォントフォルダーを走査する。
+/// 指定が無く、候補も見つからないときは、OS のフォントフォルダーを走査する。指定したフォントが無ければエラー。
 pub fn load_fonts(config: &FontConfig) -> Result<NativeFontContext> {
     load_fonts_with(config, &default_font_candidates(), |p| p.is_file())
 }
@@ -169,13 +169,17 @@ impl Preview {
 
 fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    decoder.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
     let mut reader = decoder.read_info().context("failed to read rendered PNG")?;
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| anyhow!("rendered PNG is too large"))?;
     let mut buf = vec![0; size];
-    let info = reader.next_frame(&mut buf).context("failed to decode rendered PNG")?;
+    let info = reader
+        .next_frame(&mut buf)
+        .context("failed to decode rendered PNG")?;
     buf.truncate(info.buffer_size());
     let rgba = match info.color_type {
         png::ColorType::Rgba => buf,
@@ -191,6 +195,34 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn any_font_file() -> Option<PathBuf> {
+        default_font_candidates().into_iter().find(|p| p.is_file())
+    }
+
+    #[test]
+    fn uses_found_candidate_without_scanning_system_fonts() {
+        let Some(font) = any_font_file() else { return };
+        let context = load_fonts_with(
+            &FontConfig::default(),
+            &[PathBuf::from("/nonexistent.ttf"), font],
+            |p| p.is_file(),
+        )
+        .unwrap();
+        assert!(!context.uses_system_fonts());
+        assert!(context.face_count() > 0);
+    }
+
+    #[test]
+    fn scans_system_fonts_when_no_candidate_exists() {
+        let context = load_fonts_with(
+            &FontConfig::default(),
+            &[PathBuf::from("/nonexistent.ttf")],
+            |p| p.is_file(),
+        )
+        .unwrap();
+        assert!(context.uses_system_fonts());
+    }
 
     #[test]
     fn explicit_missing_font_is_an_error() {

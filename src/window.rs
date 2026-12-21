@@ -1,6 +1,6 @@
 //! 図を表示するウィンドウ。
 //!
-//! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q で閉じる。図はウィンドウに合わせて
+//! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q（Ctrl+W、Ctrl+Q も）で閉じる。図はウィンドウに合わせて
 //!   拡大・縮小する（タイル型のウィンドウマネージャーで大きく配置されたときも図が小さいままにならない）。
 //! - 一時表示: 枠の目立たない最前面のウィンドウ。上記に加えて ESC と、ウィンドウの外のクリック
 //!   （ほかのアプリやウィンドウにフォーカスが移ること）で閉じる。ESC で閉じたときは、
@@ -57,7 +57,9 @@ impl ClosePolicy {
             Key::Named(NamedKey::Escape) if self.mode == Mode::Transient => {
                 Some(CloseReason::Dismissed)
             }
-            Key::Character(c) if command && (c.eq_ignore_ascii_case("w") || c.eq_ignore_ascii_case("q")) => {
+            Key::Character(c)
+                if command && (c.eq_ignore_ascii_case("w") || c.eq_ignore_ascii_case("q")) =>
+            {
                 Some(CloseReason::Dismissed)
             }
             _ => None,
@@ -109,6 +111,10 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
         };
         builder.with_activation_policy(policy);
         builder.with_activate_ignoring_other_apps(true);
+        // 既定のメニューは Cmd+Q をアプリの終了（terminate:）に結び付けていて、押すとこの関数に戻らずに
+        // プロセスが終わる。標準エラーのつなぎ替えを外す処理と前面アプリへの復帰が飛ぶので、
+        // メニューを作らず、Cmd+Q も ClosePolicy で受ける。
+        builder.with_default_menu(false);
     }
     let event_loop = builder
         .build()
@@ -140,11 +146,27 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
     }
 
     #[cfg(target_os = "macos")]
-    if mode == Mode::Transient && reason == CloseReason::Dismissed {
+    if should_reactivate_previous_app(mode, reason) {
         // 外側をクリックして閉じたときは、クリックした先がすでに前面にあるので戻さない。
         previous_app.reactivate();
     }
     Ok(reason)
+}
+
+/// 閉じた後に、起動前の前面アプリへ戻すか。
+/// 外側をクリックして閉じたときは、クリックした先がすでに前面にあるので戻さない。
+pub fn should_reactivate_previous_app(mode: Mode, reason: CloseReason) -> bool {
+    mode == Mode::Transient && reason == CloseReason::Dismissed
+}
+
+/// 描き直す倍率。手元の画像の倍率（`current`）では、図の 1 単位あたりに要る画素数（`needed`）に
+/// 足りないときだけ、余裕を持たせた倍率を返す。
+pub fn rerender_scale(needed: f32, current: f32) -> Option<f32> {
+    if needed > current * 1.01 && current < MAX_RENDER_SCALE {
+        Some((needed * 1.25).min(MAX_RENDER_SCALE))
+    } else {
+        None
+    }
 }
 
 struct WindowState {
@@ -190,7 +212,13 @@ impl App {
             Some(m) => {
                 let s = m.scale_factor();
                 let size = m.size().to_logical::<f64>(s);
-                (size.width * 0.9, size.height * 0.9, s, m.position(), Some(m.size()))
+                (
+                    size.width * 0.9,
+                    size.height * 0.9,
+                    s,
+                    m.position(),
+                    Some(m.size()),
+                )
             }
             None => (1600.0, 1000.0, 1.0, PhysicalPosition::new(0, 0), None),
         };
@@ -246,16 +274,22 @@ impl App {
         let fit = blit::fit_factor(&self.raster, w.get(), h.get(), window_scale, enlarge);
         // 図の 1 単位あたりに要る画素数が手元の画像より多ければ、余裕を持たせて描き直す。
         let needed = (window_scale * fit) as f32;
-        if needed > self.raster.scale * 1.01
-            && self.raster.scale < MAX_RENDER_SCALE
+        if let Some(scale) = rerender_scale(needed, self.raster.scale)
             && let Some(rerender) = self.rerender.as_mut()
         {
-            match rerender((needed * 1.25).min(MAX_RENDER_SCALE)) {
+            match rerender(scale) {
                 Ok(raster) => self.raster = raster,
                 Err(_) => self.rerender = None,
             }
         }
-        blit::blit(&self.raster, &mut buffer, w.get(), h.get(), window_scale, enlarge);
+        blit::blit(
+            &self.raster,
+            &mut buffer,
+            w.get(),
+            h.get(),
+            window_scale,
+            enlarge,
+        );
         buffer
             .present()
             .map_err(|e| anyhow!("failed to present the drawing buffer: {e}"))?;
@@ -275,11 +309,21 @@ impl ApplicationHandler for App {
         };
         let context = match softbuffer::Context::new(window.clone()) {
             Ok(c) => c,
-            Err(e) => return self.fail(event_loop, anyhow!("failed to create a drawing context: {e}")),
+            Err(e) => {
+                return self.fail(
+                    event_loop,
+                    anyhow!("failed to create a drawing context: {e}"),
+                );
+            }
         };
         let surface = match softbuffer::Surface::new(&context, window.clone()) {
             Ok(s) => s,
-            Err(e) => return self.fail(event_loop, anyhow!("failed to create a drawing surface: {e}")),
+            Err(e) => {
+                return self.fail(
+                    event_loop,
+                    anyhow!("failed to create a drawing surface: {e}"),
+                );
+            }
         };
         #[cfg(target_os = "macos")]
         if self.options.mode == Mode::Normal {
@@ -342,18 +386,70 @@ mod tests {
             ClosePolicy::new(Mode::Transient).on_key(&esc, ModifiersState::empty()),
             Some(CloseReason::Dismissed)
         );
-        assert_eq!(ClosePolicy::new(Mode::Normal).on_key(&esc, ModifiersState::empty()), None);
+        assert_eq!(
+            ClosePolicy::new(Mode::Normal).on_key(&esc, ModifiersState::empty()),
+            None
+        );
     }
 
     #[test]
     fn command_w_and_q_close_both_modes() {
         for mode in [Mode::Normal, Mode::Transient] {
             let p = ClosePolicy::new(mode);
-            assert_eq!(p.on_key(&ch("w"), ModifiersState::SUPER), Some(CloseReason::Dismissed));
-            assert_eq!(p.on_key(&ch("q"), ModifiersState::SUPER), Some(CloseReason::Dismissed));
+            assert_eq!(
+                p.on_key(&ch("w"), ModifiersState::SUPER),
+                Some(CloseReason::Dismissed)
+            );
+            assert_eq!(
+                p.on_key(&ch("q"), ModifiersState::SUPER),
+                Some(CloseReason::Dismissed)
+            );
             assert_eq!(p.on_key(&ch("w"), ModifiersState::empty()), None);
             assert_eq!(p.on_key(&ch("x"), ModifiersState::SUPER), None);
         }
+    }
+
+    #[test]
+    fn control_w_and_q_also_close() {
+        let p = ClosePolicy::new(Mode::Normal);
+        assert_eq!(
+            p.on_key(&ch("w"), ModifiersState::CONTROL),
+            Some(CloseReason::Dismissed)
+        );
+        assert_eq!(
+            p.on_key(&ch("q"), ModifiersState::CONTROL),
+            Some(CloseReason::Dismissed)
+        );
+        assert_eq!(p.on_key(&ch("w"), ModifiersState::SHIFT), None);
+    }
+
+    #[test]
+    fn reactivates_previous_app_only_when_transient_is_dismissed() {
+        assert!(should_reactivate_previous_app(
+            Mode::Transient,
+            CloseReason::Dismissed
+        ));
+        assert!(!should_reactivate_previous_app(
+            Mode::Transient,
+            CloseReason::FocusLost
+        ));
+        assert!(!should_reactivate_previous_app(
+            Mode::Normal,
+            CloseReason::Dismissed
+        ));
+    }
+
+    #[test]
+    fn rerenders_only_when_more_pixels_are_needed() {
+        assert_eq!(rerender_scale(2.0, 2.0), None);
+        assert_eq!(rerender_scale(2.02, 2.0), None, "within 1% is close enough");
+        assert_eq!(rerender_scale(2.03, 2.0), Some(2.03 * 1.25));
+        assert_eq!(rerender_scale(20.0, 2.0), Some(MAX_RENDER_SCALE));
+        assert_eq!(
+            rerender_scale(20.0, MAX_RENDER_SCALE),
+            None,
+            "already at the cap"
+        );
     }
 
     #[test]

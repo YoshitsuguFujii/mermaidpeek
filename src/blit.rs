@@ -17,9 +17,15 @@ pub struct Placement {
 }
 
 /// 等倍に対して、ウィンドウに収めるための倍率。`enlarge` が偽なら 1 を超えない。
-pub fn fit_factor(raster: &Raster, dst_width: u32, dst_height: u32, window_scale: f64, enlarge: bool) -> f64 {
-    let natural_w = raster.width as f64 * window_scale / raster.scale as f64;
-    let natural_h = raster.height as f64 * window_scale / raster.scale as f64;
+pub fn fit_factor(
+    raster: &Raster,
+    dst_width: u32,
+    dst_height: u32,
+    window_scale: f64,
+    enlarge: bool,
+) -> f64 {
+    let (logical_w, logical_h) = raster.logical_size();
+    let (natural_w, natural_h) = (logical_w * window_scale, logical_h * window_scale);
     let fit = (dst_width as f64 / natural_w).min(dst_height as f64 / natural_h);
     if enlarge { fit } else { fit.min(1.0) }
 }
@@ -32,8 +38,8 @@ pub fn placement(
     window_scale: f64,
     enlarge: bool,
 ) -> Placement {
-    let natural_w = raster.width as f64 * window_scale / raster.scale as f64;
-    let natural_h = raster.height as f64 * window_scale / raster.scale as f64;
+    let (logical_w, logical_h) = raster.logical_size();
+    let (natural_w, natural_h) = (logical_w * window_scale, logical_h * window_scale);
     let fit = fit_factor(raster, dst_width, dst_height, window_scale, enlarge);
     let width = ((natural_w * fit).round() as u32).clamp(1, dst_width.max(1));
     let height = ((natural_h * fit).round() as u32).clamp(1, dst_height.max(1));
@@ -118,12 +124,22 @@ mod tests {
         let r = solid(200, 100, 2.0, [0, 0, 0, 255]);
         assert_eq!(
             placement(&r, 300, 150, 1.0, false),
-            Placement { x: 100, y: 50, width: 100, height: 50 }
+            Placement {
+                x: 100,
+                y: 50,
+                width: 100,
+                height: 50
+            }
         );
         // Retina のウィンドウでは 200x100 画素で置く。
         assert_eq!(
             placement(&r, 600, 300, 2.0, false),
-            Placement { x: 200, y: 100, width: 200, height: 100 }
+            Placement {
+                x: 200,
+                y: 100,
+                width: 200,
+                height: 100
+            }
         );
     }
 
@@ -132,7 +148,12 @@ mod tests {
         let r = solid(800, 400, 1.0, [0, 0, 0, 255]);
         assert_eq!(
             placement(&r, 400, 400, 1.0, false),
-            Placement { x: 0, y: 100, width: 400, height: 200 }
+            Placement {
+                x: 0,
+                y: 100,
+                width: 400,
+                height: 200
+            }
         );
     }
 
@@ -141,7 +162,12 @@ mod tests {
         let r = solid(200, 100, 2.0, [0, 0, 0, 255]);
         assert_eq!(
             placement(&r, 400, 400, 1.0, true),
-            Placement { x: 0, y: 100, width: 400, height: 200 }
+            Placement {
+                x: 0,
+                y: 100,
+                width: 400,
+                height: 200
+            }
         );
         assert_eq!(fit_factor(&r, 400, 400, 1.0, true), 4.0);
         assert_eq!(fit_factor(&r, 400, 400, 1.0, false), 1.0);
@@ -162,13 +188,20 @@ mod tests {
         // 左半分が黒、右半分が白の 4x2 画像を 2x1 に縮めると、黒と白の 2 画素になる。
         let mut px = Vec::new();
         for _ in 0..2 {
-            px.extend([0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+            px.extend([
+                0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            ]);
         }
         let r = raster(4, 2, 1.0, px);
         let mut dst = vec![0u32; 2 * 3];
         blit(&r, &mut dst, 2, 3, 1.0, false);
         // 2x1 の画像は縦方向の中央（y=1）に置かれる。
-        assert_eq!(dst, vec![BACKGROUND, BACKGROUND, 0x000000, 0xFFFFFF, BACKGROUND, BACKGROUND]);
+        assert_eq!(
+            dst,
+            vec![
+                BACKGROUND, BACKGROUND, 0x000000, 0xFFFFFF, BACKGROUND, BACKGROUND
+            ]
+        );
     }
 
     #[test]
@@ -177,6 +210,14 @@ mod tests {
         let mut dst = vec![0u32; 1];
         blit(&r, &mut dst, 1, 1, 1.0, false);
         assert_eq!(dst, vec![0x123456]);
+    }
+
+    #[test]
+    fn blit_handles_empty_image() {
+        let r = raster(0, 10, 1.0, Vec::new());
+        let mut dst = vec![0u32; 4];
+        blit(&r, &mut dst, 2, 2, 1.0, true);
+        assert_eq!(dst, vec![BACKGROUND; 4]);
     }
 
     #[test]

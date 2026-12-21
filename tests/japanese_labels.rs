@@ -3,11 +3,14 @@
 //! 実際の描画に使うフォントで SVG のテキストを字形に変換し、その外接矩形が
 //! ノードの図形の外接矩形に収まっているかを見る。日本語フォントが無い環境では飛ばす。
 
-use merman::svg::export::usvg;
 use mermaidpeek::render::{self, FontConfig, Preview};
+use merman::svg::export::usvg;
 
 fn preview(strict: bool) -> Option<Preview> {
-    if !render::default_font_candidates().iter().any(|p| p.is_file()) {
+    if !render::default_font_candidates()
+        .iter()
+        .any(|p| p.is_file())
+    {
         eprintln!("skipped: no Japanese font found among the default candidates");
         return None;
     }
@@ -25,7 +28,12 @@ struct Rect {
 
 impl From<usvg::Rect> for Rect {
     fn from(r: usvg::Rect) -> Self {
-        Rect { left: r.left(), top: r.top(), right: r.right(), bottom: r.bottom() }
+        Rect {
+            left: r.left(),
+            top: r.top(),
+            right: r.right(),
+            bottom: r.bottom(),
+        }
     }
 }
 
@@ -101,7 +109,9 @@ const FLOWCHART: &str = "flowchart TD
 
 #[test]
 fn japanese_flowchart_labels_fit_inside_nodes() {
-    let Some(preview) = preview(false) else { return };
+    let Some(preview) = preview(false) else {
+        return;
+    };
     let svg = preview.render_svg(FLOWCHART).expect("render");
     let boxes = node_boxes(&svg, &preview);
     assert_eq!(boxes.len(), 6, "expected 6 nodes, got {boxes:?}");

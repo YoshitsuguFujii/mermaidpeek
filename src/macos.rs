@@ -1,7 +1,7 @@
 //! macOS だけで使う処理。
 
-use objc2::{AnyThread, MainThreadMarker};
 use objc2::rc::Retained;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSImage, NSRunningApplication, NSWorkspace,
 };
@@ -79,6 +79,12 @@ impl StderrFilter {
             }
             libc::close(write_end);
             let forward = libc::dup(original);
+            if forward < 0 {
+                libc::dup2(original, libc::STDERR_FILENO);
+                libc::close(original);
+                libc::close(read_end);
+                return None;
+            }
             let reader = std::thread::spawn(move || {
                 use std::io::{BufRead, Write};
                 use std::os::fd::FromRawFd;
@@ -129,6 +135,8 @@ mod tests {
         assert!(is_imk_noise(
             b"2026-12-21 22:15:01.920 mermaidpeek[9728:5203149] error messaging the mach port for IMKCFRunLoopWakeUpReliable"
         ));
-        assert!(!is_imk_noise(b"mermaidpeek: failed to open a window: error messaging"));
+        assert!(!is_imk_noise(
+            b"mermaidpeek: failed to open a window: error messaging"
+        ));
     }
 }

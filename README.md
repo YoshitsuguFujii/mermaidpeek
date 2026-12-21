@@ -20,16 +20,13 @@ mermaidpeek --check notes.md:42         # ウィンドウを開かずに描け�
 
 | | 通常表示（既定） | 一時表示（`--transient`） |
 | --- | --- | --- |
-| ウィンドウ | タイトルバー付きの普通のウィンドウ、Dock にアイコンが出る | タイトルバーの無い最前面のウィンドウ、Dock に出ない |
-| 閉じ方 | 閉じるボタン、Cmd+W、Cmd+Q | 左に加えて ESC、ウィンドウの外のクリック |
+| ウィンドウ | タイトルバー付きの普通のウィンドウ。Dock とアプリ切り替えに出る | タイトルバーの目立たない最前面のウィンドウ。Dock とアプリ切り替えに出ない |
+| 閉じ方 | 閉じるボタン、Cmd+W、Cmd+Q | ESC、ウィンドウの外のクリック、Cmd+W、Cmd+Q（閉じるボタンは無い） |
 | 図の大きさ | ウィンドウに合わせて拡大・縮小する | 図に合わせた大きさで開く（画面より大きい図は縮小） |
 | 閉じた後 | そのまま | ESC などで閉じたときは、起動前に前面にあったアプリ（ターミナルなど）に戻る |
 
 どちらのモードでも、コマンドはウィンドウを閉じるまで戻りません。
-
-macOS では、ウィンドウを閉じた後に入力メソッドが標準エラーへ
-`error messaging the mach port for IMKCFRunLoopWakeUpReliable` という行を書くことがあります。
-動作には影響しないので、mermaidpeek はこの行だけを取り除き、ほかの出力はそのまま出します。
+Ctrl+W、Ctrl+Q でも閉じられます。
 
 ### 表示する図の指定
 
@@ -48,13 +45,12 @@ Markdown に図が複数あるのに指定が無いときは、表示せずに�
 | コード | 意味 |
 | --- | --- |
 | 0 | 表示して閉じた、または `--check` / `--list` が成功した |
-| 1 | 読み込みや描画に失敗した（構文エラー、`--check` でフォントに無い文字があった など） |
-| 2 | 使い方の誤り、図が見つからない、どの図か決まらない |
+| 1 | 入力を読めない、描けない（ファイルが無い、構文エラー、`--check` でフォントに無い文字があった など） |
+| 2 | 使い方の誤り（引数の組み合わせ、入力が無い）、図が見つからない、どの図か決まらない |
 
 ### フォント
 
-文字幅の計測と描画に同じフォントを使います。既定は macOS ならヒラギノ角ゴシック W3 で、
-漢字を日本語の字形で描くため言語は `ja` にしています。`--font PATH`（複数可）と `--lang TAG` で変えられます。
+既定は macOS ならヒラギノ角ゴシック W3、字形の言語は `ja` です。`--font PATH`（複数可）と `--lang TAG` で変えられます。
 
 ## ビルド
 
@@ -67,27 +63,25 @@ cargo build --release
 
 ### macOS のアプリとして入れる
 
-`cargo build` で作った素の実行ファイルは、macOS からはバンドル ID の無いアプリに見えます。
-そのため AeroSpace などからアプリを指定できず、アプリ切り替え（Cmd+Tab）には汎用の「exec」アイコンで出ます。
-`.app` にまとめると、バンドル ID `com.yoshitsugufujii.mermaidpeek` を持つアプリになります。
+AeroSpace などからアプリとして指定するには、`.app` にまとめてバンドル ID を持たせます（使い方は `scripts/bundle-macos.sh` の先頭）。
 
 ```sh
-scripts/bundle-macos.sh --install ~/bin   # target/release/mermaidpeek.app を作り、~/bin/mermaidpeek を置く
+scripts/bundle-macos.sh --install ~/bin
 ```
 
-`~/bin/mermaidpeek` は `.app` の中の実行ファイルを呼ぶだけのスクリプトなので、CLI としての使い方は変わりません。
-通常表示は Dock とアプリ切り替えに出て、一時表示はどちらの入れ方でも出ません。
-
-アイコンは `assets/icon.svg` から作った `assets/mermaidpeek.icns` です。
-`.app` に入れたときはこのファイルを使い、素の実行ファイルのときは起動時に同じアイコンを設定します。
-SVG を変えたら `python3 scripts/make-icon.py` で作り直します（`cargo install resvg` が必要）。
+アイコンを作り直すときは `scripts/make-icon.py` を使います。
 
 AeroSpace で通常表示のウィンドウを浮かせる設定の例:
 
 ```toml
+# 素の実行ファイルのとき（アプリ名で判定）
 [[on-window-detected]]
-if = 'test %{app-bundle-id} = com.yoshitsugufujii.mermaidpeek'   # .app にしたとき
-# if = 'test %{app-name} = mermaidpeek'                          # 素の実行ファイルのとき
+if.app-name-regex-substring = 'mermaidpeek'
+run = 'layout floating'
+
+# .app にしたとき（バンドル ID で判定）
+[[on-window-detected]]
+if.app-id = 'com.yoshitsugufujii.mermaidpeek'
 run = 'layout floating'
 ```
 
@@ -97,13 +91,8 @@ mermaidpeek は MIT ライセンスです（[LICENSE](LICENSE)）。
 
 ### 依存ライブラリのライセンス表示（バイナリを配布するとき）
 
-配布するバイナリには、依存クレートのライセンス表示を同梱します。
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) がその一覧で、次の 2 つをまとめています。
-
-- macOS 向けビルドにリンクされる全クレート（2026-12-21 時点で 211 個）のライセンス本文と、各クレートの入手先（`cargo-about` で生成）
-- merman のクレートが同梱している表示（Mermaid、d3、Rough.js などから翻訳・複製したコードのライセンス）
-
-依存を変えたら作り直してコミットします。
+配布するバイナリには、依存クレートのライセンス表示 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) を同梱します。
+`scripts/third-party-licenses.sh` で作り、依存を変えたら作り直してコミットします。
 
 ```sh
 cargo install cargo-about --locked --features cli
@@ -113,7 +102,7 @@ cargo install cargo-about --locked --features cli
 配布するときの方針:
 
 - `LICENSE` と `THIRD_PARTY_LICENSES.md` をバイナリと一緒に配る（アーカイブや `.app` の Resources に入れる）
-- 依存に GPL・LGPL・AGPL・EPL のものはない。`about.toml` の許可リストに無いライセンスの依存が入ると、生成が失敗して気づける
-- MPL-2.0 の 3 クレート（`cssparser`、`cssparser-macros`、`dtoa-short`）は改変せずに使う。ソースの入手先は一覧に書いてある。改変する場合は、そのファイルのソースを MPL-2.0 で公開する必要がある
+- `about.toml` の許可リストにコピーレフトのライセンス（GPL・LGPL・AGPL・EPL）は入れない。許可リストに無いライセンスの依存が入ると、生成が失敗して気づける
+- MPL-2.0 のクレートは改変せずに使う。改変する場合は、そのファイルのソースを MPL-2.0 で公開する必要がある
 - merman の EPL-2.0 の ELK レイアウト（`layout-elk` / `layout-mermaid-legacy`）は有効にしない
 - フォントは同梱しない。ヒラギノなどは実行時に利用者の Mac にあるものを読むだけなので、再配布にあたらない。merman の `bundled-fonts` も有効にしていない。将来フォントを同梱する場合は、Noto Sans JP（SIL OFL 1.1）のように再配布できるものを選び、その条文も同梱する
