@@ -1,0 +1,334 @@
+//! 図を表示するウィンドウ。
+//!
+//! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q で閉じる。
+//! - 一時表示: 枠の目立たない最前面のウィンドウ。上記に加えて ESC と、ウィンドウの外のクリック
+//!   （ほかのアプリやウィンドウにフォーカスが移ること）で閉じる。ESC で閉じたときは、
+//!   起動前に前面にあったアプリ（呼び出し元のターミナルなど）にフォーカスを戻す。
+
+use std::num::NonZeroU32;
+use std::rc::Rc;
+
+use anyhow::{Result, anyhow};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
+
+use crate::blit;
+use crate::render::Raster;
+
+/// 表示モード。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Transient,
+}
+
+/// ウィンドウを閉じた理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseReason {
+    /// 閉じるボタン、Cmd+W、Cmd+Q、ESC など、このウィンドウでの操作。
+    Dismissed,
+    /// ほかのアプリやウィンドウにフォーカスが移った（一時表示のみ）。
+    FocusLost,
+}
+
+/// キー入力とフォーカスの変化から、閉じるかどうかを決める。ウィンドウなしでテストできるよう分けている。
+#[derive(Debug, Clone)]
+pub struct ClosePolicy {
+    mode: Mode,
+    has_been_focused: bool,
+}
+
+impl ClosePolicy {
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            has_been_focused: false,
+        }
+    }
+
+    pub fn on_key(&self, key: &Key, modifiers: ModifiersState) -> Option<CloseReason> {
+        let command = modifiers.super_key() || modifiers.control_key();
+        match key {
+            Key::Named(NamedKey::Escape) if self.mode == Mode::Transient => {
+                Some(CloseReason::Dismissed)
+            }
+            Key::Character(c) if command && (c.eq_ignore_ascii_case("w") || c.eq_ignore_ascii_case("q")) => {
+                Some(CloseReason::Dismissed)
+            }
+            _ => None,
+        }
+    }
+
+    /// 一度もフォーカスを得ていないうちのフォーカス喪失では閉じない。
+    /// 起動直後に前面へ出られなかった場合に、表示される前に消えるのを防ぐ。
+    pub fn on_focus(&mut self, focused: bool) -> Option<CloseReason> {
+        if focused {
+            self.has_been_focused = true;
+            None
+        } else if self.mode == Mode::Transient && self.has_been_focused {
+            Some(CloseReason::FocusLost)
+        } else {
+            None
+        }
+    }
+}
+
+pub struct ViewOptions {
+    pub mode: Mode,
+    pub title: String,
+}
+
+/// ウィンドウを開き、閉じられるまで戻らない。
+pub fn run(raster: Raster, options: ViewOptions) -> Result<CloseReason> {
+    #[cfg(target_os = "macos")]
+    let previous_app = crate::macos::PreviousApp::capture();
+
+    let mut builder = EventLoop::builder();
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        // 一時表示は Dock にアイコンを出さない。どちらのモードでも起動時に前面へ出る。
+        let policy = match options.mode {
+            Mode::Normal => ActivationPolicy::Regular,
+            Mode::Transient => ActivationPolicy::Accessory,
+        };
+        builder.with_activation_policy(policy);
+        builder.with_activate_ignoring_other_apps(true);
+    }
+    let event_loop = builder
+        .build()
+        .map_err(|e| anyhow!("failed to start the window system: {e}"))?;
+
+    let mut app = App {
+        raster,
+        policy: ClosePolicy::new(options.mode),
+        options,
+        modifiers: ModifiersState::empty(),
+        state: None,
+        closed: None,
+        error: None,
+    };
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| anyhow!("window event loop failed: {e}"))?;
+    if let Some(error) = app.error {
+        return Err(error);
+    }
+    let reason = app.closed.unwrap_or(CloseReason::Dismissed);
+
+    #[cfg(target_os = "macos")]
+    if app.options.mode == Mode::Transient && reason == CloseReason::Dismissed {
+        // 外側をクリックして閉じたときは、クリックした先がすでに前面にあるので戻さない。
+        previous_app.reactivate();
+    }
+    Ok(reason)
+}
+
+struct WindowState {
+    window: Rc<Window>,
+    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
+}
+
+struct App {
+    raster: Raster,
+    options: ViewOptions,
+    policy: ClosePolicy,
+    modifiers: ModifiersState,
+    state: Option<WindowState>,
+    closed: Option<CloseReason>,
+    error: Option<anyhow::Error>,
+}
+
+impl App {
+    fn close(&mut self, event_loop: &ActiveEventLoop, reason: CloseReason) {
+        if self.closed.is_none() {
+            self.closed = Some(reason);
+        }
+        if let Some(state) = &self.state {
+            state.window.set_visible(false);
+        }
+        event_loop.exit();
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        self.error = Some(error);
+        event_loop.exit();
+    }
+
+    fn attributes(&self, event_loop: &ActiveEventLoop) -> WindowAttributes {
+        let (image_w, image_h) = self.raster.logical_size();
+        let monitor = event_loop
+            .primary_monitor()
+            .or_else(|| event_loop.available_monitors().next());
+        // 画面の 9 割までに収める。
+        let (max_w, max_h, scale, origin, screen) = match &monitor {
+            Some(m) => {
+                let s = m.scale_factor();
+                let size = m.size().to_logical::<f64>(s);
+                (size.width * 0.9, size.height * 0.9, s, m.position(), Some(m.size()))
+            }
+            None => (1600.0, 1000.0, 1.0, PhysicalPosition::new(0, 0), None),
+        };
+        let width = image_w.clamp(240.0, max_w.max(240.0));
+        let height = image_h.clamp(160.0, max_h.max(160.0));
+
+        let mut attrs = Window::default_attributes()
+            .with_title(self.options.title.clone())
+            .with_inner_size(LogicalSize::new(width, height))
+            .with_active(true);
+        if let Some(screen) = screen {
+            let w = (width * scale) as i32;
+            let h = (height * scale) as i32;
+            attrs = attrs.with_position(PhysicalPosition::new(
+                origin.x + (screen.width as i32 - w) / 2,
+                origin.y + (screen.height as i32 - h) / 2,
+            ));
+        }
+        if self.options.mode == Mode::Transient {
+            attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
+            #[cfg(target_os = "macos")]
+            {
+                use winit::platform::macos::WindowAttributesExtMacOS;
+                attrs = attrs
+                    .with_titlebar_transparent(true)
+                    .with_title_hidden(true)
+                    .with_titlebar_buttons_hidden(true)
+                    .with_fullsize_content_view(true)
+                    .with_movable_by_window_background(true);
+            }
+        }
+        attrs
+    }
+
+    fn redraw(&mut self) -> Result<()> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(());
+        };
+        let size = state.window.inner_size();
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+            return Ok(());
+        };
+        state
+            .surface
+            .resize(w, h)
+            .map_err(|e| anyhow!("failed to resize the drawing surface: {e}"))?;
+        let mut buffer = state
+            .surface
+            .buffer_mut()
+            .map_err(|e| anyhow!("failed to get the drawing buffer: {e}"))?;
+        blit::blit(&self.raster, &mut buffer, w.get(), h.get(), state.window.scale_factor());
+        buffer
+            .present()
+            .map_err(|e| anyhow!("failed to present the drawing buffer: {e}"))?;
+        Ok(())
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() {
+            return;
+        }
+        let attrs = self.attributes(event_loop);
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => return self.fail(event_loop, anyhow!("failed to open a window: {e}")),
+        };
+        let context = match softbuffer::Context::new(window.clone()) {
+            Ok(c) => c,
+            Err(e) => return self.fail(event_loop, anyhow!("failed to create a drawing context: {e}")),
+        };
+        let surface = match softbuffer::Surface::new(&context, window.clone()) {
+            Ok(s) => s,
+            Err(e) => return self.fail(event_loop, anyhow!("failed to create a drawing surface: {e}")),
+        };
+        window.focus_window();
+        window.request_redraw();
+        self.state = Some(WindowState { window, surface });
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => self.close(event_loop, CloseReason::Dismissed),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        logical_key,
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } => {
+                if let Some(reason) = self.policy.on_key(&logical_key, self.modifiers) {
+                    self.close(event_loop, reason);
+                }
+            }
+            WindowEvent::Focused(focused) => {
+                if let Some(reason) = self.policy.on_focus(focused) {
+                    self.close(event_loop, reason);
+                }
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(state) = &self.state {
+                    state.window.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = self.redraw() {
+                    self.fail(event_loop, e);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ch(c: &str) -> Key {
+        Key::Character(c.into())
+    }
+
+    #[test]
+    fn escape_closes_only_transient() {
+        let esc = Key::Named(NamedKey::Escape);
+        assert_eq!(
+            ClosePolicy::new(Mode::Transient).on_key(&esc, ModifiersState::empty()),
+            Some(CloseReason::Dismissed)
+        );
+        assert_eq!(ClosePolicy::new(Mode::Normal).on_key(&esc, ModifiersState::empty()), None);
+    }
+
+    #[test]
+    fn command_w_and_q_close_both_modes() {
+        for mode in [Mode::Normal, Mode::Transient] {
+            let p = ClosePolicy::new(mode);
+            assert_eq!(p.on_key(&ch("w"), ModifiersState::SUPER), Some(CloseReason::Dismissed));
+            assert_eq!(p.on_key(&ch("q"), ModifiersState::SUPER), Some(CloseReason::Dismissed));
+            assert_eq!(p.on_key(&ch("w"), ModifiersState::empty()), None);
+            assert_eq!(p.on_key(&ch("x"), ModifiersState::SUPER), None);
+        }
+    }
+
+    #[test]
+    fn transient_closes_on_focus_loss_after_being_focused() {
+        let mut p = ClosePolicy::new(Mode::Transient);
+        assert_eq!(p.on_focus(false), None, "never focused yet");
+        assert_eq!(p.on_focus(true), None);
+        assert_eq!(p.on_focus(false), Some(CloseReason::FocusLost));
+    }
+
+    #[test]
+    fn normal_ignores_focus_loss() {
+        let mut p = ClosePolicy::new(Mode::Normal);
+        p.on_focus(true);
+        assert_eq!(p.on_focus(false), None);
+    }
+}
