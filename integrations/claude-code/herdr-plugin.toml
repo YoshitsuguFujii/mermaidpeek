@@ -1,0 +1,18 @@
+id = "mermaidpeek.claude-code"
+name = "mermaidpeek for Claude Code"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Claude Code の返答の Mermaid 図を、Ctrl+クリックで mermaidpeek の一時表示で開く"
+platforms = ["macos"]
+
+[[actions]]
+id = "open-diagram"
+title = "mermaidpeek で図を開く"
+command = ["/usr/bin/python3", "open_diagram.py"]
+
+# 形の違う URL もここで受ける。厳しい pattern にすると、合わない URL を herdr がブラウザーで開く。
+[[link_handlers]]
+id = "diagram"
+title = "mermaidpeek で図を開く"
+pattern = '^http://127\.0\.0\.1:9/mermaidpeek/'
+action = "open-diagram"

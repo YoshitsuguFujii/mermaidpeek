@@ -1,0 +1,85 @@
+"""Claude Code の Stop フック。返答の Mermaid の図を保存し、herdr で開けるリンクを画面に出す。
+
+    /usr/bin/python3 stop_hook.py --mermaidpeek <絶対パス>
+"""
+import json
+import os
+import re
+import sys
+import time
+
+import diagram_store
+import viewer
+
+# 図の無い返答で mermaidpeek を起動しないための下調べ。図の有無と範囲は --list の結果で決める。
+MAYBE_DIAGRAM = re.compile(rb"^ {0,3}(?:```|~~~).*mermaid", re.IGNORECASE | re.MULTILINE)
+LIST_ROW = re.compile(r"(\d+)\t(\d+)-(\d+)\t(.*)")
+
+
+def main():
+    if os.environ.get("HERDR_ENV") != "1":
+        return
+    event = json.load(sys.stdin.buffer)
+    reply = (event.get("last_assistant_message") or "").encode("utf-8", "replace")
+    if not MAYBE_DIAGRAM.search(reply):
+        return
+    try:
+        message = links(event["session_id"], reply)
+    except viewer.ViewerError as error:
+        message = f"mermaidpeek: 図のリンクを作れません。{viewer.single_line(str(error))}"
+    if message:
+        print(json.dumps({"systemMessage": message}))
+
+
+def links(session_id, reply):
+    lines = reply.split(b"\n")
+    messages = []
+    for index, start, end, summary in list_diagrams(reply):
+        block = b"\n".join(lines[start - 1 : end]) + b"\n"
+        try:
+            ref = diagram_store.save(session_id, block)
+        except (OSError, ValueError) as error:
+            raise viewer.ViewerError(f"~/.cache/mermaidpeek に保存できません: {error}") from error
+        messages.append(hyperlink(ref.url(), viewer.single_line(f"図{index} {summary}")))
+    if messages:
+        try:
+            diagram_store.prune(time.time())
+        except OSError as error:
+            messages.append(f"mermaidpeek: 古い図を消せません。{viewer.single_line(str(error))}")
+    return "\n".join(messages)
+
+
+def list_diagrams(reply):
+    """`mermaidpeek --list` が返す図の（番号, 開始行, 終了行, 説明）。"""
+    result = viewer.run(
+        mermaidpeek_path(), ["--format", "markdown", "--list", "-"], input=reply, timeout=5
+    )
+    # 図が無いときの終了コード。
+    if result.returncode == 2:
+        return []
+    viewer.require_success(result)
+    rows = result.stdout.decode("utf-8", "replace").rstrip("\n").split("\n")
+    return [parse_row(row) for row in rows]
+
+
+def parse_row(row):
+    match = LIST_ROW.fullmatch(row)
+    if not match:
+        raise viewer.ViewerError(f"mermaidpeek の図の一覧を読めません: {row}")
+    index, start, end, summary = match.groups()
+    return int(index), int(start), int(end), summary
+
+
+def mermaidpeek_path():
+    # argparse は使わない。引数の誤りを終了コード 2 で伝えるので、Stop フックでは Claude が止まれなくなる。
+    if len(sys.argv) != 3 or sys.argv[1] != "--mermaidpeek":
+        raise viewer.ViewerError("フックのコマンドに --mermaidpeek <絶対パス> を指定してください")
+    return sys.argv[2]
+
+
+def hyperlink(url, text):
+    return f"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\"
+
+
+if __name__ == "__main__":
+    main()
