@@ -138,20 +138,23 @@ Claude Code のフックと herdr のプラグインの組み合わせで動き�
 
 mermaidpeek を更新したときは、1 と 2 をやり直します。動作は Claude Code 2.1.355 で確かめています。
 
-mermaidpeek は `PATH` からは探しません。リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
+リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
 
 ### 保存する内容と期間
 
 図のコードブロックだけを `~/.cache/mermaidpeek/<セッション ID>/` に保存します（自分だけが読める権限で作ります）。返答のほかの文章は保存しません。
-14 日を過ぎた図は、その後に図を保存したときに消え、リンクからも開けなくなります（ほかのセッションの保存と重なったときは、さらに次の保存まで残ります）。同じセッションで同じ図がもう一度出ると、そこから 14 日を数え直します。
+herdr のペインで `claude -p` を動かしたときのように、リンクが画面に出ない返答の図も保存します。
+14 日を過ぎた図は、その後の保存のときに消え、リンクからも開けなくなります。同じセッションで同じ図がもう一度出ると、そこから 14 日を数え直します。
 
 ### 連携を外す
+
+フックを先に外してください。スクリプトを先に消すと、すべてのセッションでフックのエラーが出ます。
 
 1. `~/.claude/settings.json` から、上の `Stop` フックを消します。
 2. `herdr plugin config-dir mermaidpeek.claude-code` で表示されるディレクトリの `config.json` を消します。
 3. `herdr plugin unlink mermaidpeek.claude-code` で、プラグインの登録を外します。
 4. スクリプトと保存した図を消します: `rm -r ~/.local/share/mermaidpeek/claude-code ~/.cache/mermaidpeek`
-5. mermaidpeek をほかで使っていなければ、`~/Applications/mermaidpeek.app` も消します。
+5. mermaidpeek をほかで使っていなければ `~/Applications/mermaidpeek.app` を消し、この連携のために通知を有効にしたなら `[ui.toast]` の設定も戻します。
 
 ## ビルド
 
@@ -160,7 +163,7 @@ cargo build --release
 ./target/release/mermaidpeek --help
 ```
 
-テストは次のとおりです。2 行目は Claude Code と herdr の連携のテストで、ビルドした mermaidpeek を使います。
+テストは次のとおりです。連携のテスト（`integrations/`）は、ビルドした mermaidpeek を使います。
 
 ```sh
 cargo test
