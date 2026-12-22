@@ -2,6 +2,7 @@
 
     /usr/bin/python3 -m unittest discover -s scripts/tests
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -52,7 +53,7 @@ class InstallTest(unittest.TestCase):
         path.chmod(0o755)
 
     def release(self, version, script="stop_hook.py"):
-        package = self.work / f"package-{version}" / "mermaidpeek"
+        package = Path(tempfile.mkdtemp(dir=self.work)) / "mermaidpeek"
         self.executable(
             package / "mermaidpeek.app/Contents/MacOS/mermaidpeek", f"echo mermaidpeek {version}"
         )
@@ -61,6 +62,9 @@ class InstallTest(unittest.TestCase):
         self.dist = self.work / "dist"
         self.dist.mkdir(exist_ok=True)
         zip_file = self.dist / ZIP
+        # 前の zip に重ねて書かないように消しておく。
+        with contextlib.suppress(FileNotFoundError):
+            zip_file.unlink()
         subprocess.run(["ditto", "-c", "-k", "--keepParent", package, zip_file], check=True)
         digest = hashlib.sha256(zip_file.read_bytes()).hexdigest()
         (self.dist / f"{ZIP}.sha256").write_text(f"{digest}  {ZIP}\n")
@@ -166,15 +170,36 @@ exec "$(PATH=/usr/bin:/bin command -v {command})" "$@\"""",
         self.assertEqual(self.installed_version(), "1.0.0")
         self.assertEqual((self.integration / "stop_hook.py").read_text(), "1.0.0")
 
-    def test_入れ替えの途中で強制終了した後の実行が失敗しても前の版が残る(self):
-        self.install()
-        app = self.home / "Applications/mermaidpeek.app"
-        app.rename(f"{app}.old")
-        self.release("2.0.0")
-        self.fail_move_to("*/claude-code.old")
-        self.assertNotEqual(self.install().returncode, 0)
-        self.assertEqual(self.installed_version(), "1.0.0")
-        self.assertEqual((self.integration / "stop_hook.py").read_text(), "1.0.0")
+    def test_更新のどの段階で強制終了し次の更新も失敗してもアプリと連携のスクリプトの版はそろう(self):
+        kill_at = """count="$(cat "$HOME/count")"
+echo $((count - 1)) >"$HOME/count"
+[ "$count" != 1 ] || kill -9 $PPID
+exec /bin/{command} "$@\""""
+        for command in ("mv", "rm"):
+            self.executable(self.work / "bin" / command, kill_at.format(command=command))
+        count = self.home / "count"
+
+        def update(step=0):
+            """step 番目の mv か rm の直前に強制終了する。0 なら最後まで進める。"""
+            count.write_text(str(step))
+            return self.install().returncode
+
+        broken = f"{'0' * 64}  {ZIP}\n"
+        killed = set()
+        for step in range(1, 100):
+            with self.subTest(step=step):
+                self.release("1.0.0")
+                self.assertEqual(update(), 0)
+                self.release("2.0.0")
+                if update(step) == 0:
+                    break
+                (self.dist / f"{ZIP}.sha256").write_text(broken)
+                self.assertNotEqual(update(), 0)
+                version = self.installed_version()
+                self.assertEqual((self.integration / "stop_hook.py").read_text(), version)
+                killed.add(version)
+        # 確定の前と後の両方で止められたことを確かめる。
+        self.assertEqual(killed, {"1.0.0", "2.0.0"})
 
     def test_版を埋め込んだスクリプトはzipも照合用のファイルもその版から取る(self):
         self.stamp("release=download/v1.0.0")

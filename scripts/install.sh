@@ -14,12 +14,14 @@ download="https://github.com/YoshitsuguFujii/mermaidpeek/releases/$release"
 app="$HOME/Applications/mermaidpeek.app"
 integration="$HOME/.local/share/mermaidpeek/claude-code"
 settings="$HOME/.claude/settings.json"
+# 入れ替えの間だけ置く印。強制終了しても残るので、次の実行が途中だったと分かる。
+swapping="$integration.swapping"
 
 # 関数にまとめて最後に呼ぶ。curl が途中で切れたときに、届いた分だけが実行されるのを防ぐ。
 main() {
     work="$(mktemp -d)"
-    swapping=
     trap clean_up EXIT
+    settle
     if [ $# -gt 0 ]; then
         ditto -x -k "$1" "$work"
     else
@@ -29,13 +31,11 @@ main() {
 
     prepare "$work/mermaidpeek/mermaidpeek.app" "$app"
     prepare "$work/mermaidpeek/claude-code" "$integration"
-    recover "$app"
-    recover "$integration"
-    swapping=1
+    touch "$swapping"
     swap "$app"
     swap "$integration"
-    swapping=
-    rm -rf "$app.old" "$integration.old"
+    rm -f "$swapping"
+    settle
     echo "配置しました: $app"
     echo "配置しました: $integration"
     set_up_herdr
@@ -60,16 +60,7 @@ fetch() {
 # アプリとスクリプトの版がずれないように、両方のコピーが済んでから入れ替える。
 prepare() {
     mkdir -p "$(dirname "$2")"
-    rm -rf "$2.new"
     ditto "$1" "$2.new"
-}
-
-# 前の実行が残した .old を片付ける。本体が無ければ、それが唯一の前の版なので戻す。
-recover() {
-    if [ -e "$1.old" ] && [ ! -e "$1" ]; then
-        mv "$1.old" "$1"
-    fi
-    rm -rf "$1.old"
 }
 
 swap() {
@@ -79,20 +70,28 @@ swap() {
     mv "$1.new" "$1"
 }
 
-# 入れ替えの途中で終わったときは、両方を前の版に戻す。
+# 入れ替えの途中で終わっていたら両方を前の版に戻し、余ったものを消す。
+# 印は両方を戻してから消す。戻している間に止まっても、次の実行が続きから戻せる。
+settle() {
+    local target
+    if [ -e "$swapping" ]; then
+        for target in "$app" "$integration"; do
+            if [ -e "$target.old" ]; then
+                rm -rf "$target.new"
+                [ ! -e "$target" ] || mv "$target" "$target.new" || return
+                mv "$target.old" "$target" || return
+            fi
+        done
+        rm -f "$swapping" || return
+    fi
+    rm -rf "$app.old" "$app.new" "$integration.old" "$integration.new"
+}
+
 clean_up() {
-    # 戻している間に Ctrl+C を重ねて押されても、1 つの失敗があっても、最後まで進める。
+    # 戻している間に Ctrl+C を重ねて押されても、最後まで進める。
     trap '' INT TERM HUP
     set +e
-    local target
-    for target in "$app" "$integration"; do
-        if [ -n "$swapping" ] && [ -e "$target.old" ]; then
-            rm -rf "$target.new"
-            [ ! -e "$target" ] || mv "$target" "$target.new"
-            mv "$target.old" "$target"
-        fi
-        rm -rf "$target.new"
-    done
+    settle
     rm -rf "$work"
 }
 
