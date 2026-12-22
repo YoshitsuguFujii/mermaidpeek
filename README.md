@@ -80,63 +80,32 @@ Claude Code のフックと herdr のプラグインの組み合わせで動き�
 
 ### 設定
 
-1. mermaidpeek を `.app` にまとめ、`~/Applications` に置きます。
+1. Apple シリコンの Mac では、次の 1 行でビルド済みのアプリと連携のスクリプトを置き、herdr にプラグインを登録します。
 
    ```sh
-   scripts/bundle-macos.sh
-   mkdir -p ~/Applications
-   ditto target/release/mermaidpeek.app ~/Applications/mermaidpeek.app
+   curl -fsSL https://github.com/YoshitsuguFujii/mermaidpeek/releases/latest/download/install.sh | bash
    ```
 
-2. フックとプラグインのスクリプトを、作業ツリーの外に置きます。作業ツリーのものを直接指すと、スクリプトの無いブランチに切り替えたときに、すべてのセッションのフックが失敗します。
+   Intel の Mac や、自分でビルドしたものを置くときは、リポジトリで次を実行します。
 
    ```sh
-   mkdir -p ~/.local/share/mermaidpeek
-   ditto integrations/claude-code ~/.local/share/mermaidpeek/claude-code
+   scripts/package-release.sh
+   scripts/install.sh "target/release/mermaidpeek-macos-$(uname -m).zip"
    ```
 
-3. `~/.claude/settings.json` に `Stop` フックを足します。`/Users/you` は自分のホームディレクトリに変えてください。
+   アプリは Apple の公証を受けていないので、macOS の設定によっては起動を止められることがあります。
+
+2. 最後に表示される内容を、`~/.claude/settings.json` に足します。
    末尾の `|| exit 1` は外さないでください。スクリプトが見つからないときの終了コード 2 は、`Stop` フックでは「止まらずに続ける」という指示になります。
 
-   ```json
-   {
-     "hooks": {
-       "Stop": [
-         {
-           "hooks": [
-             {
-               "type": "command",
-               "command": "/usr/bin/python3 -E '/Users/you/.local/share/mermaidpeek/claude-code/stop_hook.py' --mermaidpeek '/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek' || exit 1",
-               "timeout": 10
-             }
-           ]
-         }
-       ]
-     }
-   }
-   ```
-
-4. herdr にプラグインを登録し、設定ファイルの置き場所を調べます。
-
-   ```sh
-   herdr plugin link ~/.local/share/mermaidpeek/claude-code
-   herdr plugin config-dir mermaidpeek.claude-code
-   ```
-
-5. 表示されたディレクトリに `config.json` を作り、mermaidpeek の絶対パスを書きます。
-
-   ```json
-   { "mermaidpeek": "/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek" }
-   ```
-
-6. 図を開けない理由を見られるように、herdr の `config.toml` で通知を有効にします（既定では無効です。すでに設定していれば不要です）。
+3. 図を開けない理由を見られるように、herdr の `config.toml` で通知を有効にします（既定では無効です。すでに設定していれば不要です）。
 
    ```toml
    [ui.toast]
    delivery = "herdr"
    ```
 
-mermaidpeek を更新したときは、1 と 2 をやり直します。動作は Claude Code 2.1.355 で確かめています。
+新しい版にするときは、1 をもう一度実行します。動作は Claude Code 2.1.355 で確かめています。
 
 リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
 
@@ -168,6 +137,17 @@ cargo build --release
 ```sh
 cargo test
 /usr/bin/python3 -m unittest discover -s integrations/claude-code/tests
+/usr/bin/python3 -m unittest discover -s scripts/tests
+```
+
+### 新しい版を配る
+
+`Cargo.toml` の版を上げてコミットし、同じ版のタグを push すると、GitHub Actions が Releases に下書きを作ります。
+中身を確かめて公開すると、「設定」の 1 行で入るようになります。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ### macOS のアプリとして入れる
