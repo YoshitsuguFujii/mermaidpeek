@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# 配布用の zip を target/release/mermaidpeek-macos-<arm64 か x86_64>.zip に作る。中身は scripts/install.sh が配置する。
+# 配布するファイルを target/release/ に作る。
+#   mermaidpeek-macos-<arm64 か x86_64>.zip（と .sha256）: scripts/install.sh が配置する中身
+#   install.sh: 同じ版の zip を取るように、版を埋め込んだ scripts/install.sh の写し
 set -euo pipefail
 
 zip="mermaidpeek-macos-$(uname -m).zip"
@@ -19,4 +21,8 @@ cp "$root/LICENSE" "$staging/mermaidpeek/"
 rm -f "$out/$zip"
 ditto -c -k --norsrc --noextattr --noacl --keepParent "$staging/mermaidpeek" "$out/$zip"
 (cd "$out" && shasum -a 256 "$zip" >"$zip.sha256")
+
+version="$(cd "$root" && cargo pkgid --offline | sed 's/.*[#@]//')"
+sed "s|^release=latest/download\$|release=download/v$version|" "$root/scripts/install.sh" >"$out/install.sh"
+grep -qx "release=download/v$version" "$out/install.sh"
 echo "packaged $out/$zip"

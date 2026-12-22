@@ -38,6 +38,7 @@ jobs:
       - run: cargo test --locked
       - run: /usr/bin/python3 -m unittest discover -s scripts/tests
       - run: scripts/package-release.sh
+      - run: /usr/bin/python3 -m unittest discover -s integrations/claude-code/tests
       - name: Install from the zip into an empty home
         run: |
           export HOME="$RUNNER_TEMP/home"
@@ -49,7 +50,7 @@ jobs:
       - name: Collect the release files
         run: |
           mkdir dist
-          cp target/release/mermaidpeek-macos-arm64.zip* scripts/install.sh dist/
+          cp target/release/mermaidpeek-macos-arm64.zip* target/release/install.sh dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release

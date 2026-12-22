@@ -7,7 +7,10 @@
 # ~/.claude/settings.json は書き換えず、足す内容を表示する。
 set -euo pipefail
 
-download="https://github.com/YoshitsuguFujii/mermaidpeek/releases/latest/download"
+# 配布する写しでは、scripts/package-release.sh がここに版を埋め込む。
+# latest のままだと、ダウンロードの間に次の版が公開されたとき、違う版の zip と組み合わさる。
+release=latest/download
+download="https://github.com/YoshitsuguFujii/mermaidpeek/releases/$release"
 app="$HOME/Applications/mermaidpeek.app"
 integration="$HOME/.local/share/mermaidpeek/claude-code"
 settings="$HOME/.claude/settings.json"
@@ -15,7 +18,8 @@ settings="$HOME/.claude/settings.json"
 # 関数にまとめて最後に呼ぶ。curl が途中で切れたときに、届いた分だけが実行されるのを防ぐ。
 main() {
     work="$(mktemp -d)"
-    trap 'rm -rf "$work"' EXIT
+    swapping=
+    trap clean_up EXIT
     if [ $# -gt 0 ]; then
         ditto -x -k "$1" "$work"
     else
@@ -23,8 +27,15 @@ main() {
     fi
     "$work/mermaidpeek/mermaidpeek.app/Contents/MacOS/mermaidpeek" --version
 
-    replace "$work/mermaidpeek/mermaidpeek.app" "$app"
-    replace "$work/mermaidpeek/claude-code" "$integration"
+    prepare "$work/mermaidpeek/mermaidpeek.app" "$app"
+    prepare "$work/mermaidpeek/claude-code" "$integration"
+    swapping=1
+    swap "$app"
+    swap "$integration"
+    swapping=
+    rm -rf "$app.old" "$integration.old"
+    echo "配置しました: $app"
+    echo "配置しました: $integration"
     set_up_herdr
     show_hook
 }
@@ -44,14 +55,32 @@ fetch() {
     ditto -x -k "$work/$zip" "$work"
 }
 
-# 隣にコピーし終えてから入れ替える。コピーに失敗しても、動いている版が残る。
-replace() {
+# アプリとスクリプトの版がずれないように、両方のコピーが済んでから入れ替える。
+prepare() {
     mkdir -p "$(dirname "$2")"
     rm -rf "$2.new"
     ditto "$1" "$2.new"
-    rm -rf "$2"
-    mv "$2.new" "$2"
-    echo "配置しました: $2"
+}
+
+swap() {
+    rm -rf "$1.old"
+    if [ -e "$1" ]; then
+        mv "$1" "$1.old"
+    fi
+    mv "$1.new" "$1"
+}
+
+# 入れ替えの途中で終わったときは、両方を前の版に戻す。
+clean_up() {
+    local target
+    for target in "$app" "$integration"; do
+        if [ -n "$swapping" ] && [ -e "$target.old" ]; then
+            rm -rf "$target"
+            mv "$target.old" "$target"
+        fi
+        rm -rf "$target.new"
+    done
+    rm -rf "$work"
 }
 
 set_up_herdr() {
@@ -66,12 +95,26 @@ set_up_herdr() {
         return
     fi
     mkdir -p "$config"
-    printf '{ "mermaidpeek": "%s" }\n' "$app/Contents/MacOS/mermaidpeek" >"$config/config.json"
+    /usr/bin/python3 -I -c 'import json, sys; print(json.dumps({"mermaidpeek": sys.argv[1]}))' \
+        "$app/Contents/MacOS/mermaidpeek" >"$config/config.json"
     echo "herdr にプラグインを登録しました。"
 }
 
+hook_is_set() {
+    [ -e "$settings" ] && /usr/bin/python3 -I - "$settings" <<'PYTHON'
+import json, sys
+
+try:
+    stop = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]["Stop"]
+    commands = [hook.get("command", "") for entry in stop for hook in entry["hooks"]]
+except (ValueError, KeyError, TypeError, AttributeError):
+    commands = []
+sys.exit(not any("mermaidpeek/claude-code/stop_hook.py" in command for command in commands))
+PYTHON
+}
+
 show_hook() {
-    if grep -qs 'mermaidpeek/claude-code/stop_hook.py' "$settings"; then
+    if hook_is_set; then
         echo "Claude Code のフックは設定済みです。"
         return
     fi

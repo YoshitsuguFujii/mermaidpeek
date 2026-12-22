@@ -93,6 +93,8 @@ Claude Code のフックと herdr のプラグインの組み合わせで動き�
    scripts/install.sh "target/release/mermaidpeek-macos-$(uname -m).zip"
    ```
 
+   アプリは Apple の公証を受けていないので、macOS の設定によっては起動を止められることがあります。
+
 2. 最後に表示される内容を、`~/.claude/settings.json` に足します。
    末尾の `|| exit 1` は外さないでください。スクリプトが見つからないときの終了コード 2 は、`Stop` フックでは「止まらずに続ける」という指示になります。
 

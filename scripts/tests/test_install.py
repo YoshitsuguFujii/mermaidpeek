@@ -16,7 +16,7 @@ ZIP = "mermaidpeek-macos-arm64.zip"
 FAKES = {
     "sysctl": 'echo "$FAKE_ARM64"',
     # curl -fsSL -o <保存先> <URL> の URL の末尾を、配布物のディレクトリから渡す。
-    "curl": 'cp "$RELEASE_DIR/${4##*/}" "$3"',
+    "curl": 'echo "$4" >>"$HOME/urls"; cp "$RELEASE_DIR/${4##*/}" "$3"',
     "herdr": """
 [ "$FAKE_HERDR" = ok ] || exit 1
 [ "$2" != link ] || echo "$3" >>"$HOME/linked"
@@ -37,6 +37,14 @@ class InstallTest(unittest.TestCase):
         for name, body in FAKES.items():
             self.executable(self.work / "bin" / name, body)
         self.release("1.0.0")
+        self.script = INSTALL
+
+    def stamp(self, line):
+        """package-release.sh と同じく、release= の行を置き換えた写しを使う。"""
+        lines = INSTALL.read_text().split("\n")
+        self.assertEqual(lines.count("release=latest/download"), 1)
+        self.script = self.work / "install.sh"
+        self.script.write_text("\n".join(line if x.startswith("release=") else x for x in lines))
 
     def executable(self, path, body):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,7 +69,7 @@ class InstallTest(unittest.TestCase):
         path = f"{self.work}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         base = {"FAKE_ARM64": "1", "FAKE_HERDR": "ok", "RELEASE_DIR": str(self.dist)}
         return subprocess.run(
-            ["/bin/bash", str(INSTALL), *map(str, arguments)],
+            ["/bin/bash", str(self.script), *map(str, arguments)],
             env={"HOME": str(self.home), "PATH": path, **base, **variables},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -85,7 +93,9 @@ class InstallTest(unittest.TestCase):
     def test_もう一度実行すると新しい版だけになり設定済みのフックは表示しない(self):
         self.install()
         (self.home / ".claude").mkdir()
-        (self.home / ".claude/settings.json").write_text("mermaidpeek/claude-code/stop_hook.py")
+        hook = {"type": "command", "command": f"python3 {self.integration}/stop_hook.py"}
+        settings = {"hooks": {"Stop": [{"hooks": [hook]}]}}
+        (self.home / ".claude/settings.json").write_text(json.dumps(settings))
         self.release("2.0.0", script="renamed.py")
         result = self.install()
         self.assertEqual(self.installed_version(), "2.0.0")
@@ -100,14 +110,68 @@ class InstallTest(unittest.TestCase):
         self.assertNotEqual(self.install().returncode, 0)
         self.assertEqual(self.installed_version(), "1.0.0")
 
-    def test_コピーに失敗しても配置済みの版が残る(self):
+    def test_更新の途中で失敗してもアプリと連携のスクリプトは両方とも前の版のまま残る(self):
         self.install()
         self.release("2.0.0")
-        self.executable(
-            self.work / "bin/ditto", '[ "$1" = -x ] || exit 1\nexec /usr/bin/ditto "$@"'
-        )
+        failures = {
+            "アプリのコピー": ("ditto", "*.app.new"),
+            "スクリプトのコピー": ("ditto", "*/claude-code.new"),
+            "アプリの入れ替え": ("mv", "*.app"),
+            "スクリプトの入れ替え": ("mv", "*/claude-code"),
+        }
+        for name, (command, destination) in failures.items():
+            with self.subTest(name):
+                # 新しい版を destination に置くところだけを失敗させる。
+                fake = self.work / "bin" / command
+                self.executable(
+                    fake,
+                    f"""case "$1 ${{@: -1}}" in
+*.old\\ *) ;;
+*\\ {destination}) exit 1 ;;
+esac
+exec "$(PATH=/usr/bin:/bin command -v {command})" "$@\"""",
+                )
+                self.assertNotEqual(self.install().returncode, 0)
+                fake.unlink()
+                self.assertEqual(self.installed_version(), "1.0.0")
+                self.assertEqual((self.integration / "stop_hook.py").read_text(), "1.0.0")
+                for path in [self.home / "Applications", self.integration.parent]:
+                    self.assertEqual(len(list(path.iterdir())), 1)
+
+    def test_前の版を消す途中で止まっても消しかけの版には戻さない(self):
+        self.install()
+        self.release("2.0.0")
+        fake = self.work / "bin/rm"
+        self.executable(fake, '[ ! -e "$2" ] || [ "$2" = "${2%.old}" ] || exit 1\nexec /bin/rm "$@"')
         self.assertNotEqual(self.install().returncode, 0)
-        self.assertEqual(self.installed_version(), "1.0.0")
+        fake.unlink()
+        self.assertEqual(self.installed_version(), "2.0.0")
+        self.assertEqual((self.integration / "stop_hook.py").read_text(), "2.0.0")
+        # 残った前の版は、次の実行が途中で失敗しても使われない。
+        (self.dist / f"{ZIP}.sha256").write_text(f"{'0' * 64}  {ZIP}\n")
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.installed_version(), "2.0.0")
+
+    def test_版を埋め込んだスクリプトはzipも照合用のファイルもその版から取る(self):
+        self.stamp("release=download/v1.0.0")
+        self.assertEqual(self.install().returncode, 0)
+        base = "https://github.com/YoshitsuguFujii/mermaidpeek/releases/download/v1.0.0"
+        urls = (self.home / "urls").read_text().split()
+        self.assertEqual(urls, [f"{base}/{ZIP}", f"{base}/{ZIP}.sha256"])
+
+    def test_フックでない所に名前が出るだけなら足すフックを表示する(self):
+        (self.home / ".claude").mkdir()
+        settings = {"permissions": {"allow": ["Read(mermaidpeek/claude-code/stop_hook.py)"]}}
+        (self.home / ".claude/settings.json").write_text(json.dumps(settings))
+        self.assertIn('"command"', self.install().stdout)
+
+    def test_ホームの名前に引用符があってもherdrの設定はJSONとして読める(self):
+        self.home = self.work / 'ho"me\\'
+        self.home.mkdir()
+        self.assertEqual(self.install().returncode, 0)
+        config = json.loads((self.home / "herdr-config/config.json").read_text())
+        expected = self.home / "Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek"
+        self.assertEqual(config, {"mermaidpeek": str(expected)})
 
     def test_Appleシリコンでなければダウンロードせず手元のzipなら配置する(self):
         result = self.install(FAKE_ARM64="")
