@@ -39,7 +39,7 @@ fn list_without_diagrams_exits_two() {
     let (code, out, err) = run(&["--list", "-"], "no diagram here\n```rust\n```\n");
     assert_eq!(code, 2);
     assert_eq!(out, "");
-    assert!(err.contains("no Mermaid diagram"), "{err}");
+    assert!(err.contains("no Mermaid diagram found"), "{err}");
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn markdown_without_code_blocks_needs_the_format_option() {
     // --format markdown を付ければ、図が無いと判定する。
     let (code, _, err) = run(&["--list", "--format", "markdown", "-"], doc);
     assert_eq!(code, 2);
-    assert!(err.contains("no Mermaid diagram"), "{err}");
+    assert!(err.contains("no Mermaid diagram found"), "{err}");
 }
 
 #[test]
