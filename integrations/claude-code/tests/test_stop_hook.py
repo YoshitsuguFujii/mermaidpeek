@@ -17,7 +17,10 @@ class LinksTest(IntegrationTestCase):
     def test_図ごとに番号と説明の付いたリンクが1行ずつ出る(self):
         message = self.run_hook(f'説明です。\n\n{BLOCK}\n次の図\n\n```mermaid\npie\n"a" : 1\n```\n')
         links = self.links(message)
-        self.assertEqual([text for _, text in links], ["図1 graph TD", "図2 pie"])
+        self.assertEqual(
+            [text for _, text in links],
+            ["📊 図1を開く（Ctrl+クリック） graph TD", "📊 図2を開く（Ctrl+クリック） pie"],
+        )
         for url, _ in links:
             self.assertRegex(
                 url, rf"\Ahttp://127\.0\.0\.1:9/mermaidpeek/{SESSION}/[0-9a-f]{{32}}\.md\Z"
@@ -51,7 +54,10 @@ class LinksTest(IntegrationTestCase):
     def test_説明に含まれるエスケープや改行の文字は画面に出ない(self):
         hostile = "graph TD\x1b]8;;http://evil.example/\x1b\\\x07\u202e\u2028\u2029\u200bX"
         links = self.links(self.run_hook(f"```mermaid\n{hostile}\n```\n"))
-        self.assertEqual([text for _, text in links], ["図1 graph TD]8;;http://evil.example/\\X"])
+        self.assertEqual(
+            [text for _, text in links],
+            ["📊 図1を開く（Ctrl+クリック） graph TD]8;;http://evil.example/\\X"],
+        )
 
     def test_図の判定にはMarkdownと明示した一覧を使い返答をそのまま渡す(self):
         reply = f"前置き\n{BLOCK}"
@@ -196,7 +202,8 @@ class FailureTest(IntegrationTestCase):
         saved.mkdir()
         first, third, failure = self.run_hook("".join(blocks)).split("\n")
         self.assertEqual(
-            [text for _, text in self.links(f"{first}\n{third}")], ["図1 pie", "図3 pie"]
+            [text for _, text in self.links(f"{first}\n{third}")],
+            ["📊 図1を開く（Ctrl+クリック） pie", "📊 図3を開く（Ctrl+クリック） pie"],
         )
         self.assert_reported(failure, "図2 を ~/.cache/mermaidpeek に保存できません")
 

@@ -43,7 +43,9 @@ def report(session_id, reply):
         except (OSError, ValueError) as error:
             failures.append(f"図{index} を ~/.cache/mermaidpeek に保存できません: {error}")
             continue
-        links.append(hyperlink(ref.url(), viewer.single_line(f"図{index} {summary}")))
+        # Claude Code はフックの出力を灰色で出し、リンクに下線も付けない。色の付く絵文字と操作の説明で気づけるようにする。
+        label = f"📊 図{index}を開く（Ctrl+クリック） {summary}"
+        links.append(hyperlink(ref.url(), viewer.single_line(label)))
     if links:
         try:
             diagram_store.prune(time.time())

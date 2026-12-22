@@ -71,9 +71,9 @@ Markdown として読ませたいときは `--format markdown` を付けます�
 
 ## Claude Code と herdr からの利用
 
-[herdr](https://herdr.dev) の中で動かしている Claude Code の返答に Mermaid の図があると、返答の後に `図1 graph TD` のようなリンクが
-図ごとに出ます。Ctrl+クリックすると、その図が一時表示で開きます。対象はターンの最後の返答だけで、途中の文章
-（ツールを実行する前の説明など）の図にはリンクが付きません。
+[herdr](https://herdr.dev) の中で動かしている Claude Code の返答に Mermaid の図があると、返答の後に
+`📊 図1を開く（Ctrl+クリック） graph TD` のようなリンクが図ごとに出ます。Ctrl+クリックすると、その図が一時表示で開きます。
+対象はターンの最後の返答だけで、途中の文章（ツールを実行する前の説明など）の図にはリンクが付きません。
 
 Claude Code のフックと herdr のプラグインの組み合わせで動きます（`integrations/claude-code/`、herdr 0.9.5 以降、macOS）。
 どちらも `/usr/bin/python3` で動くので、Xcode か Command Line Tools が要ります。
