@@ -36,10 +36,7 @@ fn list_prints_diagrams_and_exits_zero() {
 
 #[test]
 fn list_without_diagrams_exits_two() {
-    let (code, out, err) = run(
-        &["--list", "-"],
-        "no diagram here\n```rust\n```\n",
-    );
+    let (code, out, err) = run(&["--list", "-"], "no diagram here\n```rust\n```\n");
     assert_eq!(code, 2);
     assert_eq!(out, "");
     assert!(err.contains("no Mermaid diagram"), "{err}");
@@ -70,7 +67,7 @@ fn unreadable_file_exits_one() {
 fn syntax_error_exits_one() {
     let (code, _, err) = run(&["--check", "-"], "graph TD\nA[[[\n");
     assert_eq!(code, 1);
-    assert!(err.contains("parse error"), "{err}");
+    assert!(err.contains("failed to render the diagram"), "{err}");
 }
 
 #[test]

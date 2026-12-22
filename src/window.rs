@@ -1,13 +1,7 @@
-//! 図を表示するウィンドウ。
+//! 図を表示するウィンドウ（通常表示と一時表示）。
 //!
-//! どちらのモードでも、Cmd + + / Cmd + - で拡大・縮小、Cmd + 0 でウィンドウに合わせ、
-//! ドラッグ・スクロールで表示範囲を動かす（トラックパッドのピンチでも拡大・縮小する）。
-//!
-//! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q（Ctrl+W、Ctrl+Q も）で閉じる。図はウィンドウに合わせて
-//!   拡大・縮小する（タイル型のウィンドウマネージャーで大きく配置されたときも図が小さいままにならない）。
-//! - 一時表示: 枠の目立たない最前面のウィンドウ。上記に加えて ESC と、ウィンドウの外のクリック
-//!   （ほかのアプリやウィンドウにフォーカスが移ること）で閉じる。外側のクリック以外で閉じたときは、
-//!   起動前に前面にあったアプリ（呼び出し元のターミナルなど）にフォーカスを戻す。
+//! 通常表示で図をウィンドウより大きく合わせるのは、タイル型のウィンドウマネージャーで
+//! 大きく配置されたときに図が小さいままにならないようにするため。
 
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -142,8 +136,7 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<(
         view: View::new(options.mode == Mode::Normal),
         options,
         modifiers: ModifiersState::empty(),
-        drag_from: None,
-        cursor: None,
+        pointer: Pointer::default(),
         state: None,
         error: None,
     };
@@ -217,6 +210,39 @@ impl Rerenderer {
     }
 }
 
+/// カーソルの位置とドラッグの状態（どちらも物理画素）。ウィンドウなしでテストできるよう分けている。
+#[derive(Debug, Default)]
+struct Pointer {
+    /// まだ一度も動いていなければ None。
+    cursor: Option<(f64, f64)>,
+    /// 左ボタンを押しているあいだの、直前のカーソル位置。
+    /// ウィンドウの外へ出ても、ボタンを離すかフォーカスを失うまで続ける。
+    drag_from: Option<(f64, f64)>,
+}
+
+impl Pointer {
+    fn cursor(&self) -> Option<(f64, f64)> {
+        self.cursor
+    }
+
+    /// 押したときに位置が分かっていればドラッグを始め、離したら終える。
+    fn on_button(&mut self, pressed: bool) {
+        self.drag_from = self.cursor.filter(|_| pressed);
+    }
+
+    /// カーソルの移動。ドラッグ中なら、前の位置からの移動量を返す。
+    fn on_move(&mut self, position: (f64, f64)) -> Option<(f64, f64)> {
+        self.cursor = Some(position);
+        let (x0, y0) = self.drag_from?;
+        self.drag_from = Some(position);
+        Some((position.0 - x0, position.1 - y0))
+    }
+
+    fn on_focus_lost(&mut self) {
+        self.drag_from = None;
+    }
+}
+
 struct WindowState {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
@@ -229,11 +255,7 @@ struct App {
     policy: ClosePolicy,
     modifiers: ModifiersState,
     view: View,
-    /// 左ボタンを押しているあいだの、直前のカーソル位置（物理画素）。
-    /// ウィンドウの外へ出ても、ボタンを離すまで続ける。
-    drag_from: Option<(f64, f64)>,
-    /// カーソルの位置（物理画素）。まだ動いていなければ None。
-    cursor: Option<(f64, f64)>,
+    pointer: Pointer,
     state: Option<WindowState>,
     error: Option<anyhow::Error>,
 }
@@ -420,13 +442,10 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => {
-                self.drag_from = self.cursor.filter(|_| state == ElementState::Pressed);
+                self.pointer.on_button(state == ElementState::Pressed);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Some((position.x, position.y));
-                if let Some((x0, y0)) = self.drag_from {
-                    let (dx, dy) = (position.x - x0, position.y - y0);
-                    self.drag_from = self.cursor;
+                if let Some((dx, dy)) = self.pointer.on_move((position.x, position.y)) {
                     self.update_view(|v, n, w| v.pan(dx, dy, n, w));
                 }
             }
@@ -442,16 +461,12 @@ impl ApplicationHandler for App {
                 self.update_view(|v, n, w| v.pan(dx, dy, n, w));
             }
             WindowEvent::PinchGesture { delta, .. } => {
-                let cursor = self.cursor;
-                self.update_view(|v, n, w| {
-                    // カーソルがまだ動いていなければ、キー操作と同じくウィンドウの中心を保つ。
-                    let anchor = cursor.unwrap_or((w.0 / 2.0, w.1 / 2.0));
-                    v.zoom_by(1.0 + delta, anchor, n, w)
-                });
+                let anchor = self.pointer.cursor();
+                self.update_view(|v, n, w| v.zoom_by(1.0 + delta, anchor, n, w));
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
-                    self.drag_from = None;
+                    self.pointer.on_focus_lost();
                 }
                 if let Some(reason) = self.policy.on_focus(focused) {
                     self.close(event_loop, reason);
@@ -639,5 +654,27 @@ mod tests {
         let mut r = Rerenderer::new(Box::new(|scale| Ok(raster(scale))));
         assert!(r.refresh(&raster(2.0), 2.0).is_none());
         assert_eq!(r.refresh(&raster(2.0), 4.0).map(|r| r.scale), Some(5.0));
+    }
+
+    #[test]
+    fn drag_pans_by_the_movement_until_released() {
+        let mut p = Pointer::default();
+        p.on_button(true);
+        assert_eq!(p.on_move((10.0, 10.0)), None, "no position when pressed");
+        p.on_button(true);
+        assert_eq!(p.on_move((15.0, 8.0)), Some((5.0, -2.0)));
+        assert_eq!(p.on_move((15.0, 9.0)), Some((0.0, 1.0)));
+        p.on_button(false);
+        assert_eq!(p.on_move((30.0, 30.0)), None, "released");
+        assert_eq!(p.cursor(), Some((30.0, 30.0)));
+    }
+
+    #[test]
+    fn focus_loss_ends_a_drag() {
+        let mut p = Pointer::default();
+        p.on_move((0.0, 0.0));
+        p.on_button(true);
+        p.on_focus_lost();
+        assert_eq!(p.on_move((5.0, 5.0)), None);
     }
 }

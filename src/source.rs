@@ -425,6 +425,23 @@ sequenceDiagram
     }
 
     #[test]
+    fn rules_and_underlines_do_not_open_a_fence() {
+        for text in [
+            "---\n```mermaid\ngraph TD\n```\n",
+            "Title\n===\n```mermaid\ngraph TD\n```\n",
+        ] {
+            assert_eq!(extract(text, InputFormat::Markdown).len(), 1, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_same_fence_character_closes() {
+        let text = "```mermaid\ngraph TD\n~~~\nA-->B\n```\n";
+        let d = extract(text, InputFormat::Markdown);
+        assert_eq!(d[0].source, "graph TD\n~~~\nA-->B\n");
+    }
+
+    #[test]
     fn tilde_fence_allows_backticks_in_the_info_string() {
         let text = "~~~mermaid `x`\ngraph TD\n~~~\n";
         assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
@@ -460,6 +477,16 @@ sequenceDiagram
         );
         assert_eq!(
             resolve_format(InputFormat::Auto, None, "graph TD\nA-->B"),
+            InputFormat::Mermaid
+        );
+        let txt = Path::new("notes.txt");
+        assert_eq!(
+            resolve_format(InputFormat::Auto, Some(txt), DOC),
+            InputFormat::Markdown,
+            "an unknown extension falls back to the content"
+        );
+        assert_eq!(
+            resolve_format(InputFormat::Auto, Some(txt), "graph TD"),
             InputFormat::Mermaid
         );
         assert_eq!(

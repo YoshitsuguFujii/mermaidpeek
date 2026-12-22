@@ -1,9 +1,9 @@
 //! 描いた画像を、ウィンドウの中の指定の矩形に貼る（位置と大きさは view が決める）。
 
 use crate::render::Raster;
-pub use crate::view::Rect;
+use crate::view::Rect;
 
-/// 背景色（0x00RRGGBB）。図の下地と同じ白。
+/// 背景色（0x00RRGGBB）。図の透明な部分もこの色に合成する。
 pub const BACKGROUND: u32 = 0x00FF_FFFF;
 
 /// 図の等倍の大きさ（物理画素）。`window_scale` はウィンドウの画素数 / ポイント（Retina なら 2）。
@@ -57,10 +57,11 @@ fn average(raster: &Raster, x0: u32, x1: u32, y0: u32, y1: u32) -> u32 {
         for x in x0..x1 {
             let i = base + x as usize * 4;
             let a = raster.rgba[i + 3] as u32;
-            // 白の下地に合成する（描画時に白で塗っているので通常は不透明）。
-            r += (raster.rgba[i] as u32 * a + 255 * (255 - a)) / 255;
-            g += (raster.rgba[i + 1] as u32 * a + 255 * (255 - a)) / 255;
-            b += (raster.rgba[i + 2] as u32 * a + 255 * (255 - a)) / 255;
+            // 透明な部分（明るいテーマの図の下地）は背景色に合成する。
+            let over = |c: u8, bg: u32| (c as u32 * a + bg * (255 - a)) / 255;
+            r += over(raster.rgba[i], BACKGROUND >> 16 & 0xFF);
+            g += over(raster.rgba[i + 1], BACKGROUND >> 8 & 0xFF);
+            b += over(raster.rgba[i + 2], BACKGROUND & 0xFF);
             n += 1;
         }
     }
@@ -130,6 +131,14 @@ mod tests {
                 BACKGROUND, BACKGROUND, 0x000000, 0xFFFFFF, BACKGROUND, BACKGROUND
             ]
         );
+    }
+
+    #[test]
+    fn transparent_pixels_take_the_background_color() {
+        let r = raster(2, 1, 1.0, vec![0, 0, 0, 0, 0, 0, 0, 255]);
+        let mut dst = vec![0u32; 2];
+        draw(&r, &mut dst, 2, 1, rect(0.0, 0.0, 2.0, 1.0));
+        assert_eq!(dst, vec![BACKGROUND, 0x000000]);
     }
 
     #[test]

@@ -96,16 +96,16 @@ impl View {
                 return;
             }
         };
-        let center = (window.0 / 2.0, window.1 / 2.0);
-        self.zoom_to(next, center, natural, window);
+        self.zoom_to(next, None, natural, window);
     }
 
     /// ピンチで倍率を `factor` 倍にする。`anchor`（ウィンドウ内の物理画素）に見えている点を保つ。
+    /// `anchor` が None ならウィンドウの中心を使う。
     /// 図の端がウィンドウの内側に入るときは、端に寄せる分だけ動く。
     pub fn zoom_by(
         &mut self,
         factor: f64,
-        anchor: (f64, f64),
+        anchor: Option<(f64, f64)>,
         natural: (f64, f64),
         window: (f64, f64),
     ) {
@@ -114,7 +114,14 @@ impl View {
     }
 
     /// `anchor` に見えている点を保ったまま倍率を変える（端に寄せる分を除く）。
-    fn zoom_to(&mut self, zoom: f64, anchor: (f64, f64), natural: (f64, f64), window: (f64, f64)) {
+    fn zoom_to(
+        &mut self,
+        zoom: f64,
+        anchor: Option<(f64, f64)>,
+        natural: (f64, f64),
+        window: (f64, f64),
+    ) {
+        let anchor = anchor.unwrap_or((window.0 / 2.0, window.1 / 2.0));
         let current = self.zoom(natural, window);
         // 今の倍率やフィットの倍率が範囲の外でも、操作と逆の向きへ動かさず、フィットまでは戻れるようにする。
         let fit = self.fit_zoom(natural, window);
@@ -177,7 +184,6 @@ mod tests {
 
     const NATURAL: (f64, f64) = (200.0, 100.0);
     const WINDOW: (f64, f64) = (400.0, 400.0);
-    const CENTER: (f64, f64) = (200.0, 200.0);
 
     fn ch(c: &str) -> Key {
         Key::Character(c.into())
@@ -248,12 +254,12 @@ mod tests {
     #[test]
     fn pinch_keeps_the_point_under_the_anchor() {
         let mut v = View::new(true);
-        v.zoom_by(2.0, CENTER, NATURAL, WINDOW); // 800x400
+        v.zoom_by(2.0, None, NATURAL, WINDOW); // 800x400
         let anchor = (300.0, 250.0);
         // anchor に見えている点の、画像の中での割合。
         let fraction = |r: Rect| ((anchor.0 - r.x) / r.width, (anchor.1 - r.y) / r.height);
         let before = fraction(v.image_rect(NATURAL, WINDOW));
-        v.zoom_by(1.5, anchor, NATURAL, WINDOW);
+        v.zoom_by(1.5, Some(anchor), NATURAL, WINDOW);
         let after = fraction(v.image_rect(NATURAL, WINDOW));
         assert!((before.0 - after.0).abs() < 1e-9, "{before:?} vs {after:?}");
         assert!((before.1 - after.1).abs() < 1e-9, "{before:?} vs {after:?}");
@@ -263,6 +269,26 @@ mod tests {
     fn fit_enlarges_only_when_allowed() {
         assert_eq!(View::new(true).zoom(NATURAL, WINDOW), 2.0);
         assert_eq!(View::new(false).zoom(NATURAL, WINDOW), 1.0);
+    }
+
+    #[test]
+    fn fit_uses_the_tighter_side() {
+        // 縦長の図は高さで倍率が決まる。
+        assert_eq!(View::new(true).zoom((100.0, 800.0), WINDOW), 0.5);
+        assert_eq!(View::new(true).zoom((800.0, 100.0), WINDOW), 0.5);
+    }
+
+    #[test]
+    fn zoom_out_after_the_window_grows_does_not_enlarge() {
+        // 一時表示で大きな図をフィット（0.04）から 1 段拡大して 0.05 に固定する。
+        let huge = (10_000.0, 100.0);
+        let mut v = View::new(false);
+        v.apply(ViewCommand::ZoomIn, huge, WINDOW);
+        assert_eq!(v.zoom(huge, WINDOW), 0.05);
+        // ウィンドウが広がってフィットが 0.08 になっても、縮小の操作で 0.05 より大きくしない。
+        let wide = (800.0, 400.0);
+        v.apply(ViewCommand::ZoomOut, huge, wide);
+        assert!(v.zoom(huge, wide) <= 0.05, "{}", v.zoom(huge, wide));
     }
 
     #[test]
@@ -309,7 +335,7 @@ mod tests {
     #[test]
     fn pan_is_limited_to_the_image_edges() {
         let mut v = View::new(true);
-        v.zoom_by(4.0, CENTER, NATURAL, WINDOW); // 1600x800 の画像を 400x400 のウィンドウで見る
+        v.zoom_by(4.0, None, NATURAL, WINDOW); // 1600x800 の画像を 400x400 のウィンドウで見る
         v.pan(10_000.0, -10_000.0, NATURAL, WINDOW);
         let r = v.image_rect(NATURAL, WINDOW);
         assert_eq!(
@@ -323,7 +349,7 @@ mod tests {
     #[test]
     fn zoom_keeps_the_point_at_the_window_center() {
         let mut v = View::new(true);
-        v.zoom_by(2.0, CENTER, NATURAL, WINDOW); // 800x400
+        v.zoom_by(2.0, None, NATURAL, WINDOW); // 800x400
         v.pan(100.0, 0.0, NATURAL, WINDOW);
         // 中心に見えている点の、画像の左端からの割合。
         let center_fraction = |r: Rect| (WINDOW.0 / 2.0 - r.x) / r.width;
@@ -336,7 +362,7 @@ mod tests {
     #[test]
     fn widening_the_window_pulls_the_image_back_inside() {
         let mut v = View::new(true);
-        v.zoom_by(4.0, CENTER, NATURAL, WINDOW);
+        v.zoom_by(4.0, None, NATURAL, WINDOW);
         v.pan(-10_000.0, 0.0, NATURAL, WINDOW);
         let wide = (1200.0, 400.0);
         let r = v.image_rect(NATURAL, wide);

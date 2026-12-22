@@ -8,10 +8,10 @@ Mermaid の図を、ターミナルからすぐ開ける macOS 向けのビュ�
 
 ```sh
 mermaidpeek diagram.mmd                 # 通常表示
-mermaidpeek --transient diagram.mmd     # 一時表示（ESC か外側のクリックで閉じる）
+mermaidpeek --transient diagram.mmd     # 一時表示
 mermaidpeek notes.md:42                 # notes.md の 42 行目を含む ```mermaid ブロック
 mermaidpeek --index 2 notes.md          # notes.md の 2 番目の図
-mermaidpeek --list notes.md             # 図の一覧: 番号<TAB>開始行-終了行<TAB>説明（図の最初の意味のある行）
+mermaidpeek --list notes.md             # 図の一覧（書式は --help）
 pbpaste | mermaidpeek --transient       # 標準入力（Mermaid でも Markdown でもよい）
 mermaidpeek --check notes.md:42         # ウィンドウを開かずに描けるか確かめる
 ```
@@ -33,7 +33,7 @@ mermaidpeek --check notes.md:42         # ウィンドウを開かずに描け�
 
 | 操作 | 機能 |
 | --- | --- |
-| Cmd + +（Cmd + = でも可） | 拡大 |
+| Cmd + +（Cmd + =、JIS 配列では Cmd + ; でも可） | 拡大 |
 | Cmd + - | 縮小 |
 | Cmd + 0 | ウィンドウに合わせる（一時表示では等倍より大きくしない） |
 | ドラッグ、スクロール | 表示範囲の移動（図がウィンドウより大きいとき） |
@@ -44,14 +44,11 @@ Ctrl でも Cmd と同じように操作できます。拡大するとその倍�
 ### 表示する図の指定
 
 複数の AI セッションを並行して使っても取り違えないよう、「最後に描いた図」のような
-共有の状態は持ちません。表示する図は呼び出しごとに次のどれかで指定します。
+共有の状態は持ちません。表示する図は呼び出しごとに、ファイル、`FILE:LINE`、`--line`、`--index`、
+標準入力のどれかで指定します（詳しくは `--help`）。`FILE:LINE` には、ターミナルや AI の出力に出る
+「ファイル:行」をそのまま渡せます。
 
-- ファイル（`.mmd` / `.mermaid` は全体が 1 つの図、`.md` などは ```` ```mermaid ```` ブロック）
-- `FILE:LINE` または `--line LINE`: その行を含む図。ターミナルや AI の出力に出る「ファイル:行」をそのまま渡せる
-- `--index N`: N 番目の図
-- 標準入力: 呼び出し側が図そのものを渡す
-
-Markdown に図が複数あるのに指定が無いときは、表示せずに一覧を出して終了します（終了コード 2）。
+Markdown に図が複数あるのに指定が無いときは、表示せずに一覧を出して終了します。
 引用（`>`）の中や、リストの中で 4 文字以上字下げした ```` ```mermaid ```` ブロックは見つけません。
 
 ### 終了コード
@@ -64,10 +61,9 @@ Markdown に図が複数あるのに指定が無いときは、表示せずに�
 
 ### フォント
 
-既定は macOS ならヒラギノ角ゴシック W3、字形の言語は `ja` です。`--font PATH`（複数可）と `--lang TAG` で変えられます。
+既定は OS の日本語フォントです。`--font PATH`（複数可）と `--lang TAG` で変えられます（既定値は `--help`）。
 
 ## ビルド
-
 
 ```sh
 cargo build --release
@@ -106,6 +102,8 @@ mermaidpeek は MIT ライセンスです（[LICENSE](LICENSE)）。
 
 配布するバイナリには、依存クレートのライセンス表示 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) を同梱します。
 `scripts/third-party-licenses.sh` で作り、依存を変えたら作り直してコミットします。
+
+生成には cargo-about と python3 を使います。
 
 ```sh
 cargo install cargo-about --locked --features cli

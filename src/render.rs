@@ -139,9 +139,10 @@ impl Preview {
     pub fn render_raster(&self, source: &str, scale: f32) -> Result<Raster> {
         let control = OperationControl::new();
         let fonts = self.fonts.clone();
+        // 下地の色は指定しない。暗いテーマでは merman がテーマの背景色で塗り、
+        // 明るいテーマでは透明のまま返すので、貼るときに白へ合成する。
         let options = RasterOptions::default()
             .with_scale(scale)
-            .with_matte("white")
             .with_font_context(fonts);
         let output = self
             .renderer
@@ -237,6 +238,28 @@ mod tests {
         .unwrap();
         assert!(!context.uses_system_fonts());
         assert!(context.face_count() > 0);
+    }
+
+    #[test]
+    fn dark_theme_keeps_its_own_background() {
+        let Some(font) = any_font_file() else { return };
+        let config = FontConfig {
+            fonts: vec![font],
+            ..FontConfig::default()
+        };
+        let preview = Preview::new(load_fonts(&config).unwrap(), false).unwrap();
+        let corner = |source: &str| {
+            let r = preview.render_raster(source, 1.0).unwrap();
+            [r.rgba[0], r.rgba[1], r.rgba[2], r.rgba[3]]
+        };
+        let dark = corner("%%{init: {'theme':'dark'}}%%\ngraph TD\nA-->B\n");
+        assert_eq!(dark[3], 255, "dark theme paints an opaque background");
+        assert!(dark[0] < 128 && dark[1] < 128 && dark[2] < 128, "{dark:?}");
+        assert_eq!(
+            corner("graph TD\nA-->B\n")[3],
+            0,
+            "light theme stays transparent"
+        );
     }
 
     #[test]

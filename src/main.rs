@@ -8,8 +8,7 @@ use mermaidpeek::render::{self, FontConfig, Preview};
 use mermaidpeek::source::{self, Selector};
 use mermaidpeek::window::{self, Mode, ViewOptions};
 
-/// 使い方の誤り、図が見つからない、どの図か決まらない。
-/// 読み込みや描画の失敗は 1（ExitCode::FAILURE）。
+/// 使い方の誤りや、表示する図が決まらないときの終了コード。
 const EXIT_USAGE: u8 = 2;
 
 fn main() -> ExitCode {
