@@ -11,6 +11,8 @@ import time
 import diagram_store
 import viewer
 
+# Claude Code は、これより長い systemMessage を短いプレビューに置き換え、収まるはずのリンクまで消す。
+MESSAGE_LIMIT = 10_000
 LIST_ROW = re.compile(r"(\d+)\t(\d+)-(\d+)\t(.*)")
 
 
@@ -51,7 +53,31 @@ def report(session_id, reply):
             diagram_store.prune(time.time())
         except OSError as error:
             failures.append(f"古い図を消せません: {error}")
-    return "\n".join(links + [f"mermaidpeek: {viewer.single_line(line)}" for line in failures])
+    return fit_links(links, [f"mermaidpeek: {viewer.single_line(line)}" for line in failures])
+
+
+def fit_links(links, notes):
+    """リンクと伝言を 1 つの文字列にする。上限を超えるなら、後ろのリンクを省いて、省いた数を伝える。"""
+    message = "\n".join(links + notes)
+    if message_length(message) <= MESSAGE_LIMIT:
+        return message
+    room = MESSAGE_LIMIT - message_length("\n".join([omission(len(links)), *notes]))
+    shown = []
+    for link in links:
+        room -= message_length(link) + len("\n")
+        if room < 0:
+            break
+        shown.append(link)
+    return "\n".join([*shown, omission(len(links) - len(shown)), *notes])
+
+
+def omission(count):
+    return f"mermaidpeek: 表示できる量を超えるので、残り {count} 個の図のリンクを省きました"
+
+
+def message_length(text):
+    # Claude Code は JavaScript で動くので、絵文字は 2 文字に数えられる。
+    return len(text.encode("utf-16-le")) // 2
 
 
 def list_diagrams(reply):

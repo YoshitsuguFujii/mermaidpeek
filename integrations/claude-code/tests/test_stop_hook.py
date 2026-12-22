@@ -26,6 +26,33 @@ class LinksTest(IntegrationTestCase):
                 url, rf"\Ahttp://127\.0\.0\.1:9/mermaidpeek/{SESSION}/[0-9a-f]{{32}}\.md\Z"
             )
 
+    def test_表示の上限を超える数の図では収まる分のリンクと省いた数を出す(self):
+        # Claude Code は、10,000 文字を超えた systemMessage を短いプレビューに置き換える。
+        def length(text):
+            return len(text.encode("utf-16-le")) // 2
+
+        def reply(count):
+            return "".join(f"```mermaid\npie\ntitle {number:03}\n```\n" for number in range(count))
+
+        *lines, omitted = self.run_hook(reply(100)).split("\n")
+        shown = self.links("\n".join(lines))
+        self.assertEqual(
+            [text for _, text in shown],
+            [f"📊 図{number}を開く（Ctrl+クリック） pie" for number in range(1, len(shown) + 1)],
+        )
+        self.assertEqual(
+            omitted, f"mermaidpeek: 表示できる量を超えるので、残り {100 - len(shown)} 個の図のリンクを省きました"
+        )
+        message = "\n".join([*lines, omitted])
+        self.assertLessEqual(length(message), 10_000)
+        self.assertGreater(length(message) + length(lines[-1]) + 1, 10_000)
+
+        # 2 桁の番号のリンクはどれも同じ長さなので、省かずに収まる最大の数を計算できる。
+        nine = length("\n".join(lines[:9]))
+        fits = 9 + (10_000 - nine) // (length(lines[9]) + 1)
+        self.assertEqual(len(self.links(self.run_hook(reply(fits)))), fits)
+        self.assertIn("省きました", self.run_hook(reply(fits + 1)))
+
     def test_図の無い返答では何も出さず置き場も作らない(self):
         replies = {
             "文章だけ": "mermaid の話だけで、図はありません。",
