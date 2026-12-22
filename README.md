@@ -88,7 +88,15 @@ Claude Code のフックと herdr のプラグインの組み合わせで動き�
    ditto target/release/mermaidpeek.app ~/Applications/mermaidpeek.app
    ```
 
-2. `~/.claude/settings.json` に `Stop` フックを足します。パスは自分の環境の絶対パスに変えてください。
+2. フックとプラグインのスクリプトを、作業ツリーの外に置きます。作業ツリーのものを直接指すと、ブランチを切り替えたときにすべてのセッションのフックが失敗します。
+
+   ```sh
+   mkdir -p ~/.local/share/mermaidpeek
+   ditto integrations/claude-code ~/.local/share/mermaidpeek/claude-code
+   ```
+
+3. `~/.claude/settings.json` に `Stop` フックを足します。`/Users/you` は自分のホームディレクトリに変えてください。
+   末尾の `|| exit 1` は外さないでください。スクリプトが見つからないときの終了コード 2 は、`Stop` フックでは「止まらずに続ける」という指示になります。
 
    ```json
    {
@@ -98,7 +106,8 @@ Claude Code のフックと herdr のプラグインの組み合わせで動き�
            "hooks": [
              {
                "type": "command",
-               "command": "/usr/bin/python3 /Users/you/src/mermaidpeek/integrations/claude-code/stop_hook.py --mermaidpeek /Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek"
+               "command": "/usr/bin/python3 '/Users/you/.local/share/mermaidpeek/claude-code/stop_hook.py' --mermaidpeek '/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek' || exit 1",
+               "timeout": 10
              }
            ]
          }
@@ -107,18 +116,20 @@ Claude Code のフックと herdr のプラグインの組み合わせで動き�
    }
    ```
 
-3. herdr にプラグインを登録し、設定ファイルの置き場所を調べます。
+4. herdr にプラグインを登録し、設定ファイルの置き場所を調べます。
 
    ```sh
-   herdr plugin link /Users/you/src/mermaidpeek/integrations/claude-code
+   herdr plugin link ~/.local/share/mermaidpeek/claude-code
    herdr plugin config-dir mermaidpeek.claude-code
    ```
 
-4. 表示されたディレクトリに `config.json` を作り、mermaidpeek の絶対パスを書きます。
+5. 表示されたディレクトリに `config.json` を作り、mermaidpeek の絶対パスを書きます。
 
    ```json
    { "mermaidpeek": "/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek" }
    ```
+
+mermaidpeek を更新したときは、1 と 2 をやり直します。
 
 mermaidpeek は `PATH` からは探しません。リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
 
@@ -130,8 +141,10 @@ mermaidpeek は `PATH` からは探しません。リンクを作れないとき
 ### 連携を外す
 
 1. `~/.claude/settings.json` から、上の `Stop` フックを消します。
-2. `herdr plugin unlink mermaidpeek.claude-code` で、プラグインの登録を外します。
-3. 保存した図を消します: `rm -r ~/.cache/mermaidpeek`
+2. `herdr plugin config-dir mermaidpeek.claude-code` で表示されるディレクトリの `config.json` を消します。
+3. `herdr plugin unlink mermaidpeek.claude-code` で、プラグインの登録を外します。
+4. スクリプトと保存した図を消します: `rm -r ~/.local/share/mermaidpeek ~/.cache/mermaidpeek`
+5. mermaidpeek をほかで使っていなければ、`~/Applications/mermaidpeek.app` も消します。
 
 ## ビルド
 
