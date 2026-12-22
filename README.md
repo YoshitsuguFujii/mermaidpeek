@@ -69,6 +69,70 @@ Markdown として読ませたいときは `--format markdown` を付けます�
 
 既定は OS の日本語フォントです。`--font PATH`（複数可）と `--lang TAG` で変えられます（既定値は `--help`）。
 
+## Claude Code と herdr からの利用
+
+[herdr](https://herdr.dev) の中で動かしている Claude Code の返答に Mermaid の図があると、返答の後に `図1 graph TD` のようなリンクが
+図ごとに出ます。Ctrl+クリックすると、その図が一時表示で開きます。対象はターンの最後の返答だけで、途中の文章
+（ツールを実行する前の説明など）の図にはリンクが付きません。
+
+Claude Code のフックと herdr のプラグインの組み合わせで動きます（`integrations/claude-code/`、herdr 0.9.5 以降、macOS）。
+どちらも `/usr/bin/python3` で動くので、Xcode か Command Line Tools が要ります。
+
+### 設定
+
+1. mermaidpeek を `.app` にまとめ、`~/Applications` に置きます。
+
+   ```sh
+   scripts/bundle-macos.sh
+   mkdir -p ~/Applications
+   ditto target/release/mermaidpeek.app ~/Applications/mermaidpeek.app
+   ```
+
+2. `~/.claude/settings.json` に `Stop` フックを足します。パスは自分の環境の絶対パスに変えてください。
+
+   ```json
+   {
+     "hooks": {
+       "Stop": [
+         {
+           "hooks": [
+             {
+               "type": "command",
+               "command": "/usr/bin/python3 /Users/you/src/mermaidpeek/integrations/claude-code/stop_hook.py --mermaidpeek /Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek"
+             }
+           ]
+         }
+       ]
+     }
+   }
+   ```
+
+3. herdr にプラグインを登録し、設定ファイルの置き場所を調べます。
+
+   ```sh
+   herdr plugin link /Users/you/src/mermaidpeek/integrations/claude-code
+   herdr plugin config-dir mermaidpeek.claude-code
+   ```
+
+4. 表示されたディレクトリに `config.json` を作り、mermaidpeek の絶対パスを書きます。
+
+   ```json
+   { "mermaidpeek": "/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek" }
+   ```
+
+mermaidpeek は `PATH` からは探しません。リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
+
+### 保存する内容と期間
+
+図のコードブロックだけを `~/.cache/mermaidpeek/<セッション ID>/` に保存します（自分だけが読める権限で作ります）。返答のほかの文章は保存しません。
+14 日を過ぎた図は、次に図を保存したときに消え、リンクからも開けなくなります。同じセッションで同じ図がもう一度出ると、そこから 14 日を数え直します。
+
+### 連携を外す
+
+1. `~/.claude/settings.json` から、上の `Stop` フックを消します。
+2. `herdr plugin unlink mermaidpeek.claude-code` で、プラグインの登録を外します。
+3. 保存した図を消します: `rm -r ~/.cache/mermaidpeek`
+
 ## ビルド
 
 ```sh
