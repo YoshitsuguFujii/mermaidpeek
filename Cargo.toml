@@ -1,0 +1,22 @@
+[package]
+name = "mermaidpeek"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "Preview Mermaid diagrams in a native window, with a transient popup mode"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+merman = { version = "0.13.1", default-features = false, features = ["all-diagrams", "svg", "layout-shoal", "native-compact", "png", "system-fonts", "parity-svg"] }
+png = "0.18"
+softbuffer = "0.4"
+winit = "0.30"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSWorkspace", "NSApplication", "NSResponder", "NSImage"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }

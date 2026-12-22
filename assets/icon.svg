@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FFF0DB"/><stop offset="1" stop-color="#F5B9BC"/></linearGradient>
+  <linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFF8F1"/></linearGradient>
+  <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#FBC4A9"/><stop offset="1" stop-color="#EE9B9E"/></linearGradient>
+</defs>
+<rect x="12" y="16" width="232" height="232" rx="54" fill="#B6787B" opacity=".18"/>
+<rect x="12" y="10" width="232" height="232" rx="54" fill="url(#bg)" stroke="#EFB8AE" stroke-width="1.2"/>
+<rect x="43" y="51" width="170" height="167" rx="37" fill="#B66E77" opacity=".17"/>
+<rect x="40" y="43" width="176" height="169" rx="37" fill="url(#card)" stroke="#fff" stroke-width="2"/>
+<path d="M41 76h174" stroke="#F4E1D9" stroke-width="2.4"/>
+<circle cx="59" cy="60" r="4.3" fill="#EF9F9F"/>
+<circle cx="72" cy="60" r="4.3" fill="#F8CEA0"/>
+<circle cx="85" cy="60" r="4.3" fill="#A9CEC4"/>
+<g stroke="#A57D87" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+  <path d="M128 127v13H87v17M128 140h41v17"/>
+</g>
+<rect x="100" y="94" width="56" height="35" rx="15" fill="url(#top)" stroke="#E19A9C" stroke-width="1.5"/>
+<path d="M111 105h34" stroke="#FFE9D7" stroke-width="3.5" stroke-linecap="round"/>
+<rect x="64" y="153" width="46" height="34" rx="14" fill="#B8DAD2" stroke="#A5C9C0" stroke-width="1.4"/>
+<path d="M169 148Q172 148 175 152L192 169Q195 173 191 177L174 194Q169 198 164 194L147 177Q143 173 147 169L164 152Q167 148 169 148Z" fill="#C4B2EB" stroke="#B5A0DD" stroke-width="1.4"/>
+<path d="M222 25q1 12 13 13-12 1-13 13-1-12-13-13 12-1 13-13Z" fill="#FFF8EF"/>
+</svg>
