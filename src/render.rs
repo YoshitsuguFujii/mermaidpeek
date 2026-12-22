@@ -85,7 +85,7 @@ fn load_fonts_with(
     Ok(context.with_language(config.language.clone()))
 }
 
-/// ウィンドウに貼る画像。画素は不透明な RGBA。
+/// ウィンドウに貼る画像。画素は RGBA（アルファは乗算前）。明るいテーマの下地は透明のまま入る。
 #[derive(Debug, Clone)]
 pub struct Raster {
     pub width: u32,
@@ -211,6 +211,7 @@ mod tests {
                 std::env::var_os("MERMAIDPEEK_SKIP_FONT_TESTS").is_some(),
                 "no Japanese font found among the default candidates; install one or set MERMAIDPEEK_SKIP_FONT_TESTS=1"
             );
+            eprintln!("skipped: no Japanese font found among the default candidates");
         }
         found
     }

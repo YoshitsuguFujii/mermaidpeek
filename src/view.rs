@@ -121,6 +121,11 @@ impl View {
         natural: (f64, f64),
         window: (f64, f64),
     ) {
+        // 大きさ 0 のウィンドウや、ピンチの壊れた値（NaN や 0 以下）では、状態を壊さないよう何もしない。
+        let sizes = [natural.0, natural.1, window.0, window.1];
+        if !(zoom.is_finite() && zoom > 0.0 && sizes.iter().all(|v| v.is_finite() && *v > 0.0)) {
+            return;
+        }
         let anchor = anchor.unwrap_or((window.0 / 2.0, window.1 / 2.0));
         let current = self.zoom(natural, window);
         // 今の倍率やフィットの倍率が範囲の外でも、操作と逆の向きへ動かさず、フィットまでは戻れるようにする。
@@ -289,6 +294,33 @@ mod tests {
         let wide = (800.0, 400.0);
         v.apply(ViewCommand::ZoomOut, huge, wide);
         assert!(v.zoom(huge, wide) <= 0.05, "{}", v.zoom(huge, wide));
+    }
+
+    #[test]
+    fn zoom_in_after_the_window_shrinks_does_not_reduce() {
+        // 通常表示で小さな図を 8 より大きい倍率に固定する。
+        let tiny = (20.0, 10.0);
+        let mut v = View::new(true);
+        v.apply(ViewCommand::ZoomIn, tiny, (400.0, 400.0));
+        let fixed = v.zoom(tiny, (400.0, 400.0));
+        assert!(fixed > MAX_ZOOM, "{fixed}");
+        // ウィンドウが縮んでフィットが 10 に下がっても、拡大の操作で倍率を下げない。
+        let small = (200.0, 200.0);
+        v.apply(ViewCommand::ZoomIn, tiny, small);
+        assert!(v.zoom(tiny, small) >= fixed, "{}", v.zoom(tiny, small));
+    }
+
+    #[test]
+    fn broken_pinch_or_empty_window_keeps_the_view() {
+        let mut v = View::new(true);
+        v.apply(ViewCommand::ZoomIn, NATURAL, WINDOW);
+        let before = (v.zoom(NATURAL, WINDOW), v.offset);
+        for factor in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            v.zoom_by(factor, None, NATURAL, WINDOW);
+            assert_eq!((v.zoom(NATURAL, WINDOW), v.offset), before, "{factor}");
+        }
+        v.zoom_by(1.25, None, NATURAL, (0.0, 0.0));
+        assert_eq!((v.zoom(NATURAL, WINDOW), v.offset), before);
     }
 
     #[test]

@@ -42,7 +42,8 @@ PY
     echo "Their notices and license texts are reproduced below as shipped in each crate."
 } >>"$out"
 
-# cargo metadata は使われない任意の依存も含めるので、実際にリンクされるクレートは cargo tree で決める。
+# cargo metadata は使われない任意の依存も含めるので、載せるクレートは cargo tree の通常の依存で決める
+# （ビルドのときだけ動く proc-macro も含むので、リンクされるものより少し広い）。
 # 対象のターゲットは about.toml の targets から読む（macOS の python3 には tomllib が無いので行を読む）。
 targets="$(python3 -c '
 import re, sys

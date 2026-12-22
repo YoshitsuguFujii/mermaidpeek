@@ -58,10 +58,16 @@ impl Diagram {
             if t.is_empty() || t.starts_with("%%") {
                 continue;
             }
-            return truncate(t, 60);
+            // 一覧は TAB 区切りなので、説明の TAB は空白にする。
+            return truncate(&t.replace('\t', " "), 60);
         }
         "(empty)".to_string()
     }
+}
+
+/// UTF-8 の BOM を取り除く。残すと 1 行目のフェンスを見落とす。
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -144,7 +150,10 @@ pub fn resolve_format(format: InputFormat, path: Option<&Path>, text: &str) -> I
         }
     }
     // コードブロックが 1 つでもあれば Markdown とみなす。mermaid のブロックが無ければ「図が無い」になる。
-    if text.lines().any(|line| parse_opening_fence(line).is_some()) {
+    if strip_bom(text)
+        .lines()
+        .any(|line| parse_opening_fence(line).is_some())
+    {
         InputFormat::Markdown
     } else {
         InputFormat::Mermaid
@@ -153,8 +162,7 @@ pub fn resolve_format(format: InputFormat, path: Option<&Path>, text: &str) -> I
 
 /// 入力から図を取り出す。`format` は [`resolve_format`] で決めたもの（Auto 以外）を渡す。
 pub fn extract(text: &str, format: InputFormat) -> Vec<Diagram> {
-    // UTF-8 の BOM があると、1 行目のフェンスを見落とす。
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = strip_bom(text);
     match format {
         InputFormat::Markdown => extract_markdown(text),
         InputFormat::Mermaid | InputFormat::Auto => {
@@ -585,12 +593,19 @@ sequenceDiagram
 
     #[test]
     fn finds_first_line_fence_after_bom() {
-        let text = "\u{feff}```mermaid\ngraph TD\n```\n";
+        // 閉じるフェンスが無いので、1 行目を見ないと Markdown と判定できない。
+        let text = "\u{feff}```mermaid\ngraph TD\n";
         assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
         assert_eq!(
             resolve_format(InputFormat::Auto, None, text),
             InputFormat::Markdown
         );
+    }
+
+    #[test]
+    fn summary_replaces_tabs() {
+        let d = &extract("graph\tTD\n", InputFormat::Mermaid)[0];
+        assert_eq!(d.summary(), "graph TD");
     }
 
     #[test]

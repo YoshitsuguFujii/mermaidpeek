@@ -103,7 +103,7 @@ mermaidpeek は MIT ライセンスです（[LICENSE](LICENSE)）。
 配布するバイナリには、依存クレートのライセンス表示 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) を同梱します。
 `scripts/third-party-licenses.sh` で作り、依存を変えたら作り直してコミットします。
 
-生成には cargo-about と python3 を使います。
+生成には cargo-about と python3 を使います。スクリプトはネットワークを使わないので、先に `cargo fetch` かビルドで依存を取ってきておきます。
 
 ```sh
 cargo install cargo-about --locked --features cli
