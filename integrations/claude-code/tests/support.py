@@ -1,6 +1,6 @@
 """スクリプトを、利用者の環境から切り離した HOME でプロセスとして動かすための土台。
 
-    cargo build --release
+    cargo build
     /usr/bin/python3 -m unittest discover -s integrations/claude-code/tests
 """
 import json
@@ -56,12 +56,24 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 ]
 
 
+def umask_launcher(mask):
+    # 起動の前に umask を変えると、/usr/bin/python3 の起動役が作る共有のキャッシュにも効いてしまう。
+    code = """
+import os, runpy, sys
+os.umask(int(sys.argv[1]))
+del sys.argv[:2]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    return [PYTHON, "-c", code, str(mask)]
+
+
 def real_mermaidpeek():
-    for profile in ("release", "debug"):
-        path = REPOSITORY / "target" / profile / "mermaidpeek"
-        if path.exists():
-            return str(path)
-    raise AssertionError("mermaidpeek の実行ファイルがありません。先に cargo build を実行してください")
+    built = [REPOSITORY / "target" / profile / "mermaidpeek" for profile in ("release", "debug")]
+    built = [path for path in built if path.exists()]
+    if not built:
+        raise AssertionError("mermaidpeek の実行ファイルがありません。先に cargo build を実行してください")
+    return str(max(built, key=lambda path: path.stat().st_mtime))
 
 
 class IntegrationTestCase(unittest.TestCase):
@@ -82,7 +94,7 @@ class IntegrationTestCase(unittest.TestCase):
         path.chmod(0o755)
         return str(path)
 
-    def start(self, command, variables, **options):
+    def start(self, command, variables):
         base = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "HERDR_ENV": "1"}
         return subprocess.Popen(
             command,
@@ -90,18 +102,16 @@ class IntegrationTestCase(unittest.TestCase):
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            **options,
         )
 
     def start_hook(
-        self, reply, session=SESSION, arguments=None, variables={}, launcher=(PYTHON,), **options
+        self, reply, session=SESSION, arguments=None, variables={}, launcher=(PYTHON,)
     ):
         if arguments is None:
             arguments = ["--mermaidpeek", real_mermaidpeek()]
         process = self.start(
             [*launcher, str(INTEGRATION / "stop_hook.py"), *arguments],
             {"RECORD_DIR": str(self.work), **variables},
-            **options,
         )
         event = {"session_id": session, "last_assistant_message": reply}
         process.stdin.write(json.dumps(event).encode())

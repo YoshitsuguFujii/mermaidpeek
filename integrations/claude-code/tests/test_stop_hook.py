@@ -1,6 +1,14 @@
-import os
+import subprocess
 
-from support import FOREIGN_OWNER_LAUNCHER, SESSION, IntegrationTestCase, mode, read_record
+from support import (
+    FOREIGN_OWNER_LAUNCHER,
+    SESSION,
+    IntegrationTestCase,
+    mode,
+    read_record,
+    real_mermaidpeek,
+    umask_launcher,
+)
 
 BLOCK = "```mermaid\ngraph TD\nA-->B\n```\n"
 
@@ -28,19 +36,20 @@ class LinksTest(IntegrationTestCase):
                 self.assertIsNone(self.run_hook(reply))
         self.assertFalse(self.root.exists())
 
-    def test_図の候補が無い返答ではmermaidpeekを起動しない(self):
+    def test_mermaidの語が無い返答ではmermaidpeekを起動しない(self):
         fake = ["--mermaidpeek", self.fake_mermaidpeek]
-        for reply in ["mermaid の話\n```rust\n```\n", "    ```mermaid\n    pie\n"]:
-            with self.subTest(reply):
-                self.assertIsNone(self.run_hook(reply, arguments=fake))
-                self.assertIsNone(read_record(self.work, "mermaidpeek"))
+        self.assertIsNone(self.run_hook("説明\n```rust\n```\n", arguments=fake))
+        self.assertIsNone(read_record(self.work, "mermaidpeek"))
+
+    def test_BOMで始まる返答の1行目の図にもリンクが出る(self):
+        self.assertEqual(len(self.links(self.run_hook(f"\ufeff{BLOCK}"))), 1)
 
     def test_herdrの外では図があっても何も出さず置き場も作らない(self):
         self.assertIsNone(self.run_hook(BLOCK, variables={"HERDR_ENV": ""}))
         self.assertFalse(self.root.exists())
 
     def test_説明に含まれるエスケープや改行の文字は画面に出ない(self):
-        hostile = "graph TD\x1b]8;;http://evil.example/\x1b\\\x07\u202e\u2028\u200bX"
+        hostile = "graph TD\x1b]8;;http://evil.example/\x1b\\\x07\u202e\u2028\u2029\u200bX"
         links = self.links(self.run_hook(f"```mermaid\n{hostile}\n```\n"))
         self.assertEqual([text for _, text in links], ["図1 graph TD]8;;http://evil.example/\\X"])
 
@@ -62,6 +71,13 @@ class SavedBlockTest(IntegrationTestCase):
         names = [url.rsplit("/", 1)[1] for url, _ in self.links(self.run_hook(reply))]
         return [(self.root / SESSION / name).read_bytes().decode() for name in names]
 
+    def assert_one_diagram(self, block):
+        """実物の mermaidpeek が、保存したブロックを 1 つの図として読めることを確かめる。"""
+        command = [real_mermaidpeek(), "--format", "markdown", "--list", "-"]
+        listed = subprocess.run(command, input=block.encode(), capture_output=True, check=True)
+        lines = block.count("\n")
+        self.assertRegex(listed.stdout.decode(), rf"\A1\t1-{lines}\t[^\n]*\n\Z")
+
     def test_図のコードブロックだけを囲みの行ごと保存する(self):
         blocks = {
             "基本": BLOCK,
@@ -74,12 +90,15 @@ class SavedBlockTest(IntegrationTestCase):
             with self.subTest(name):
                 reply = f"秘密の前置き\u2028\x0c\n{block}秘密の後書き\n"
                 self.assertEqual(self.saved_blocks(reply), [block])
+                self.assert_one_diagram(block)
         files = [path for path in self.root.rglob("*") if path.is_file()]
         self.assertEqual(len(files), len(blocks))
         self.assertNotIn("秘密", "".join(path.read_bytes().decode() for path in files))
 
     def test_閉じ忘れた図は返答の最後まで保存する(self):
-        self.assertEqual(self.saved_blocks("前置き\n```mermaid\npie"), ["```mermaid\npie\n"])
+        block = "```mermaid\npie\n"
+        self.assertEqual(self.saved_blocks(f"前置き\n{block[:-1]}"), [block])
+        self.assert_one_diagram(block)
 
     def test_UTF8にできない文字を含む返答でも図を保存する(self):
         self.assertEqual(self.saved_blocks(f"\ud800\n{BLOCK}"), [BLOCK])
@@ -99,12 +118,11 @@ class PermissionTest(IntegrationTestCase):
         )
 
     def test_umaskが緩くてもディレクトリは700でファイルは600になる(self):
-        self.run_hook(BLOCK, preexec_fn=lambda: os.umask(0))
+        self.run_hook(BLOCK, launcher=umask_launcher(0))
         self.assert_private()
 
-    def test_umaskが所有者の権限を削ってもファイルは600になる(self):
-        (self.root / SESSION).mkdir(parents=True)
-        self.run_hook(BLOCK, preexec_fn=lambda: os.umask(0o277))
+    def test_umaskが所有者の権限を削ってもディレクトリは700でファイルは600になる(self):
+        self.run_hook(BLOCK, launcher=umask_launcher(0o777))
         self.assert_private()
 
     def test_緩い権限で残っているディレクトリとファイルを700と600に直す(self):
@@ -132,6 +150,8 @@ class FailureTest(IntegrationTestCase):
             "ファイルが無い": (["--mermaidpeek", str(self.work / "none")], "起動できません"),
             "実行できない": (["--mermaidpeek", str(not_executable)], "起動できません"),
             "指定が無い": ([], "--mermaidpeek"),
+            "引数の名前が違う": (["--other", self.fake_mermaidpeek], "--mermaidpeek"),
+            "引数が多い": (["--mermaidpeek", self.fake_mermaidpeek, "x"], "--mermaidpeek"),
         }
         for name, (arguments, reason) in cases.items():
             with self.subTest(name):
@@ -144,6 +164,7 @@ class FailureTest(IntegrationTestCase):
     def test_図の一覧を得られないときは理由を画面に出す(self):
         cases = {
             "失敗": ({"FAKE_EXIT": "1", "FAKE_STDERR": "壊れた\x1b[31m\n2 行目\n"}, "壊れた"),
+            "引数の誤り": ({"FAKE_EXIT": "2", "FAKE_STDERR": "error: unexpected"}, "unexpected"),
             "違う形の出力": ({"FAKE_STDOUT": "hello\n"}, "一覧を読めません"),
             "終わらない": ({"FAKE_SLEEP": "60"}, "秒たっても終わりません"),
         }

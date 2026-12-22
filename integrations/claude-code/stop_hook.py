@@ -11,17 +11,18 @@ import time
 import diagram_store
 import viewer
 
-# 図の無い返答で mermaidpeek を起動しないための下調べ。図の有無と範囲は --list の結果で決める。
-MAYBE_DIAGRAM = re.compile(rb"^ {0,3}(?:```|~~~).*mermaid", re.IGNORECASE | re.MULTILINE)
 LIST_ROW = re.compile(r"(\d+)\t(\d+)-(\d+)\t(.*)")
 
 
 def main():
     if os.environ.get("HERDR_ENV") != "1":
         return
+    # 所有者の権限まで削る umask だと、作ったディレクトリを自分で開けない。
+    os.umask(0o077)
     event = json.load(sys.stdin.buffer)
     reply = (event.get("last_assistant_message") or "").encode("utf-8", "replace")
-    if not MAYBE_DIAGRAM.search(reply):
+    # 図の書き方の規則はここに書かない。mermaidpeek の規則とずれると、図があるのにリンクが出なくなる。
+    if b"mermaid" not in reply.lower():
         return
     try:
         message = links(event["session_id"], reply)
@@ -54,8 +55,8 @@ def list_diagrams(reply):
     result = viewer.run(
         mermaidpeek_path(), ["--format", "markdown", "--list", "-"], input=reply, timeout=5
     )
-    # 図が無いときの終了コード。
-    if result.returncode == 2:
+    # 終了コード 2 は、引数の誤りにも使われる。
+    if result.returncode == 2 and b"no Mermaid diagram found" in result.stderr:
         return []
     viewer.require_success(result)
     rows = result.stdout.decode("utf-8", "replace").rstrip("\n").split("\n")

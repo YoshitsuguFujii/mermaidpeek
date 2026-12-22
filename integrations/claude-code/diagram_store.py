@@ -19,6 +19,7 @@ RETENTION_DAYS = 14
 _URL_PREFIX = "http://127.0.0.1:9/mermaidpeek/"
 _SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _NAME = re.compile(r"[0-9a-f]{32}\.md")
+_TEMPORARY_NAME = re.compile(rf"\.{_NAME.pattern}\.[0-9a-f]{{16}}")
 
 
 @dataclass(frozen=True)
@@ -71,24 +72,38 @@ def open_diagram(ref):
 
 
 def prune(now):
-    """`now`（UNIX 時刻）の時点で保存期間を過ぎた図と、空のまま保存期間を過ぎたディレクトリを消す。"""
+    """`now`（UNIX 時刻）の時点で保存期間を過ぎた図と、空のディレクトリを消す。
+
+    ほかのプロセスが置き場を使っている間は何もしない。待つと、リンクの表示まで止まる。
+    """
     expiry = now - RETENTION_DAYS * 24 * 60 * 60
-    with _root(create=False) as root, _locked(root, fcntl.LOCK_EX):
-        for session_id in os.listdir(root):
-            if _SESSION_ID.fullmatch(session_id) and stat.S_ISDIR(_lstat(session_id, root).st_mode):
-                _prune_session(session_id, root, expiry)
+    errors = []
+    with _root(create=False) as root:
+        try:
+            with _locked(root, fcntl.LOCK_EX | fcntl.LOCK_NB):
+                for session_id in os.listdir(root):
+                    try:
+                        _prune_session(session_id, root, expiry)
+                    except OSError as error:
+                        errors.append(error)
+        except BlockingIOError:
+            return
+    if errors:
+        raise errors[0]
 
 
 def _prune_session(session_id, root, expiry):
+    if not _SESSION_ID.fullmatch(session_id) or not stat.S_ISDIR(_lstat(session_id, root).st_mode):
+        return
     with _directory(session_id, root, create=False) as session:
-        # ファイルを消すとディレクトリの更新時刻が今になるので、先に見ておく。
-        expired = os.fstat(session).st_mtime < expiry
         for name in os.listdir(session):
+            if not _NAME.fullmatch(name) and not _TEMPORARY_NAME.fullmatch(name):
+                continue
             status = _lstat(name, session)
             if stat.S_ISREG(status.st_mode) and status.st_mtime < expiry:
                 os.unlink(name, dir_fd=session)
         empty = not os.listdir(session)
-    if expired and empty:
+    if empty:
         os.rmdir(session_id, dir_fd=root)
 
 

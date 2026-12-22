@@ -5,7 +5,7 @@ import unicodedata
 
 
 class ViewerError(Exception):
-    """利用者に伝える、mermaidpeek を使えなかった理由。"""
+    """図のリンクを作れない・開けない理由。利用者にそのまま見せる。"""
 
 
 def run(path, arguments, **options):
@@ -17,8 +17,8 @@ def run(path, arguments, **options):
         return subprocess.run([path, *arguments], capture_output=True, **options)
     except subprocess.TimeoutExpired as error:
         raise ViewerError(f"mermaidpeek が {error.timeout} 秒たっても終わりません") from error
-    except OSError as error:
-        raise ViewerError(f"mermaidpeek を起動できません: {path}（{error.strerror}）") from error
+    except (OSError, ValueError) as error:
+        raise ViewerError(f"mermaidpeek を起動できません: {path}（{error}）") from error
 
 
 def require_success(result):

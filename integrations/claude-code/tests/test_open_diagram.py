@@ -1,7 +1,8 @@
 import json
 import os
+import re
 
-from support import FOREIGN_OWNER_LAUNCHER, SESSION, IntegrationTestCase
+from support import FOREIGN_OWNER_LAUNCHER, INTEGRATION, SESSION, IntegrationTestCase
 
 BLOCK = "```mermaid\ngraph TD\nA-->B\n```\n"
 
@@ -14,6 +15,11 @@ class OpenDiagramTest(IntegrationTestCase):
 
     def test_リンクの図をMarkdownと明示した一時表示で開く(self):
         self.assert_opens(self.url, BLOCK)
+
+    def test_フックが出すURLはプラグインのリンクの条件に合う(self):
+        manifest = (INTEGRATION / "herdr-plugin.toml").read_text()
+        (pattern,) = re.findall(r"^pattern = '(.*)'$", manifest, re.MULTILINE)
+        self.assertRegex(self.url, pattern)
 
     def test_決まった形でないURLは開かず通知する(self):
         name = self.file.name
@@ -40,6 +46,7 @@ class OpenDiagramTest(IntegrationTestCase):
             f"{base}/{SESSION[1:]}/{name}",
             f"{base}/{SESSION}/{'１' * 32}.md",
             self.url.replace("127.0.0.1", "example.com"),
+            self.url.replace("127.0.0.1", "127.0.0.2"),
             self.url.replace(":9/", ":90/"),
             self.url.replace("http:", "https:"),
             f"x{self.url}",
@@ -88,6 +95,7 @@ class OpenDiagramTest(IntegrationTestCase):
             "項目が無い": ("{}", "設定ファイル"),
             "文字列でない": ('{"mermaidpeek": 1}', "絶対パスではありません"),
             "絶対パスでない": ('{"mermaidpeek": "mermaidpeek"}', "絶対パスではありません"),
+            "NUL を含む": ('{"mermaidpeek": "/x\\u0000"}', "起動できません"),
             "実行ファイルが無い": (missing, "起動できません"),
         }
         for name, (config, reason) in cases.items():

@@ -1,5 +1,3 @@
-import os
-import time
 import uuid
 
 from support import IntegrationTestCase
@@ -16,11 +14,9 @@ def diagram(session, reply, number):
 class ConcurrentSessionsTest(IntegrationTestCase):
     def test_多数のセッションが同時に保存しても各リンクは自分のセッションの自分の図を開く(self):
         sessions = [str(uuid.uuid4()) for _ in range(SESSIONS)]
-        # 期限切れの空のディレクトリを先に置き、保存とほかのセッションの掃除を重ねる。
-        old = time.time() - 15 * 24 * 60 * 60
+        # 掃除が消す空のディレクトリを先に置き、保存とほかのセッションの掃除を重ねる。
         for session in sessions:
             (self.root / session).mkdir(parents=True)
-            os.utime(self.root / session, (old, old))
 
         hooks = []
         for reply in range(REPLIES):
