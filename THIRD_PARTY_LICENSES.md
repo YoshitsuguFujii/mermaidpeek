@@ -8,6 +8,9 @@ and from the repositories linked below.
 
 ## Overview
 
+Licenses of the Rust crates. Notices that crates ship for code translated or copied from other
+projects, with their own licenses, are appended at the end of this file.
+
 - MIT License
 - Unicode License v3
 - Apache License 2.0
@@ -4734,7 +4737,7 @@ the following restrictions:
 
 # Notices included in dependency crates
 
-Some crates (currently the merman crates) translate or copy code from other projects.
+Some crates translate or copy code from other projects.
 Their notices and license texts are reproduced below as shipped in each crate.
 
 ## merman-core 0.13.1

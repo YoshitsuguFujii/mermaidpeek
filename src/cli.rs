@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Parser;
 
+use crate::render;
 use crate::source::{self, Diagram, InputFormat, Selector};
 
 /// Mermaid の図をウィンドウで表示する。
@@ -23,7 +24,7 @@ pub struct Args {
     /// 省略時は、標準入力がパイプならそれを読む。
     pub input: Option<String>,
 
-    /// 一時表示。ESC かウィンドウの外のクリックで閉じる。
+    /// 一時表示。ESC か、ほかのウィンドウへのフォーカスの移動（外側のクリックなど）で閉じる。
     #[arg(short, long)]
     pub transient: bool,
 
@@ -52,7 +53,7 @@ pub struct Args {
     pub font: Vec<PathBuf>,
 
     /// 字形を選ぶ言語（BCP 47）。
-    #[arg(long, value_name = "TAG", default_value = "ja")]
+    #[arg(long, value_name = "TAG", default_value = render::DEFAULT_LANGUAGE)]
     pub lang: String,
 
     /// ウィンドウのタイトル。
@@ -243,6 +244,13 @@ mod tests {
     }
 
     #[test]
+    fn line_option_selects_by_line() {
+        let md = "```mermaid\ngraph TD\n```\n";
+        let input = load_input(&args(&["-l", "2"]), &mut md.as_bytes(), false).unwrap();
+        assert_eq!(input.selector, Selector::Line(2));
+    }
+
+    #[test]
     fn file_colon_line_selects_by_line() {
         let dir = std::env::temp_dir().join(format!("mermaidpeek-cli-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -253,6 +261,9 @@ mod tests {
         assert_eq!(input.path.as_deref(), Some(file.as_path()));
         assert_eq!(input.selector, Selector::Line(3));
         assert_eq!(input.label(), "notes.md");
+        let err = load_input(&args(&["--list", &arg]), &mut "".as_bytes(), true).unwrap_err();
+        assert!(err.is::<UsageError>(), "{err}");
+        assert!(err.to_string().contains("cannot be combined with --list"));
         for extra in [["-n", "1"], ["-l", "3"]] {
             let err = load_input(&args(&[extra[0], extra[1], &arg]), &mut "".as_bytes(), true)
                 .unwrap_err();

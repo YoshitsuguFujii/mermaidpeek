@@ -2,8 +2,9 @@
 # 配布物に同梱するサードパーティのライセンス表示を THIRD_PARTY_LICENSES.md に書き出す。
 #
 # 1. cargo-about で、macOS 向けビルドに入るクレートのライセンス本文を集める。
-# 2. リンクされるクレートのうち THIRD_PARTY_NOTICES.md と THIRD_PARTY_LICENSES/ を同梱しているもの
-#    （いまは merman のクレート。Mermaid、d3 などから翻訳・複製したコードの表示）を後ろに付け足す。
+# 2. リンクされるクレートのうち THIRD_PARTY_NOTICES.md を同梱しているものについて、その表示と、
+#    THIRD_PARTY_LICENSES/ があればその条文を後ろに付け足す
+#    （merman のクレートが Mermaid、d3 などから翻訳・複製したコードの表示）。
 #
 # 依存を変えたら実行し直してコミットする（手順は README の「ライセンス」）。
 set -euo pipefail
@@ -36,7 +37,7 @@ PY
     echo
     echo "# Notices included in dependency crates"
     echo
-    echo "Some crates (currently the merman crates) translate or copy code from other projects."
+    echo "Some crates translate or copy code from other projects."
     echo "Their notices and license texts are reproduced below as shipped in each crate."
 } >>"$out"
 

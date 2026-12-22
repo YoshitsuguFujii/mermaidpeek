@@ -9,12 +9,15 @@ use anyhow::{Context, Result, anyhow};
 use merman::svg::export::{NativeFontContext, NativeFontOptions, RasterOptions};
 use merman::{OperationControl, PngRequest, RenderOutput, RenderRequest, Renderer, SvgRequest};
 
+/// 字形を選ぶ言語の既定。漢字を日本語の字形で描くため `ja`。
+pub const DEFAULT_LANGUAGE: &str = "ja";
+
 /// フォントの選び方。
 #[derive(Debug, Clone)]
 pub struct FontConfig {
     /// 優先順に並べたフォントファイル。空なら [`default_font_candidates`] のうち存在するものを使う。
     pub fonts: Vec<PathBuf>,
-    /// 文字の字形選択に使う言語（BCP 47）。漢字を日本語の字形で描くため既定は `ja`。
+    /// 文字の字形選択に使う言語（BCP 47）。既定は [`DEFAULT_LANGUAGE`]。
     pub language: String,
 }
 
@@ -22,7 +25,7 @@ impl Default for FontConfig {
     fn default() -> Self {
         Self {
             fonts: Vec::new(),
-            language: "ja".to_string(),
+            language: DEFAULT_LANGUAGE.to_string(),
         }
     }
 }
@@ -123,7 +126,7 @@ impl Preview {
         Ok(Self { renderer, fonts })
     }
 
-    /// SVG 文字列を返す（検証とテスト用）。
+    /// SVG 文字列を返す。ウィンドウでは使わず、文字の位置を調べるテストで使う。
     pub fn render_svg(&self, source: &str) -> Result<String> {
         let output = self
             .renderer
@@ -199,8 +202,28 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
 mod tests {
     use super::*;
 
+    /// 既定の候補のうち実在するフォント。無ければ、飛ばす指定が無い限り失敗させる。
     fn any_font_file() -> Option<PathBuf> {
-        default_font_candidates().into_iter().find(|p| p.is_file())
+        let found = default_font_candidates().into_iter().find(|p| p.is_file());
+        if found.is_none() {
+            assert!(
+                std::env::var_os("MERMAIDPEEK_SKIP_FONT_TESTS").is_some(),
+                "no Japanese font found among the default candidates; install one or set MERMAIDPEEK_SKIP_FONT_TESTS=1"
+            );
+        }
+        found
+    }
+
+    #[test]
+    fn explicit_font_is_used_without_scanning_system_fonts() {
+        let Some(font) = any_font_file() else { return };
+        let config = FontConfig {
+            fonts: vec![font],
+            ..FontConfig::default()
+        };
+        let context = load_fonts_with(&config, &[], |p| p.is_file()).unwrap();
+        assert!(!context.uses_system_fonts());
+        assert!(context.face_count() > 0);
     }
 
     #[test]

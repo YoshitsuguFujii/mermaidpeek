@@ -8,10 +8,10 @@ Mermaid の図を、ターミナルからすぐ開ける macOS 向けのビュ�
 
 ```sh
 mermaidpeek diagram.mmd                 # 通常表示
-mermaidpeek --transient diagram.mmd     # 一時表示（ESC かウィンドウの外のクリックで閉じる）
+mermaidpeek --transient diagram.mmd     # 一時表示（ESC か外側のクリックで閉じる）
 mermaidpeek notes.md:42                 # notes.md の 42 行目を含む ```mermaid ブロック
 mermaidpeek --index 2 notes.md          # notes.md の 2 番目の図
-mermaidpeek --list notes.md             # 図の一覧: 番号<TAB>開始行-終了行<TAB>種類
+mermaidpeek --list notes.md             # 図の一覧: 番号<TAB>開始行-終了行<TAB>図の最初の行
 pbpaste | mermaidpeek --transient       # 標準入力（Mermaid でも Markdown でもよい）
 mermaidpeek --check notes.md:42         # ウィンドウを開かずに描けるか確かめる
 ```
@@ -21,12 +21,11 @@ mermaidpeek --check notes.md:42         # ウィンドウを開かずに描け�
 | | 通常表示（既定） | 一時表示（`--transient`） |
 | --- | --- | --- |
 | ウィンドウ | タイトルバー付きの普通のウィンドウ。Dock とアプリ切り替えに出る | タイトルバーの目立たない最前面のウィンドウ。Dock とアプリ切り替えに出ない |
-| 閉じ方 | 閉じるボタン、Cmd+W、Cmd+Q | ESC、ウィンドウの外のクリック、Cmd+W、Cmd+Q（閉じるボタンは無い） |
+| 閉じ方 | 閉じるボタン、Cmd+W / Ctrl+W、Cmd+Q / Ctrl+Q | ESC、ウィンドウの外のクリック、Cmd+W / Ctrl+W、Cmd+Q / Ctrl+Q（閉じるボタンは無い） |
 | 図の大きさ | ウィンドウに合わせて拡大・縮小する | 図に合わせた大きさで開く（画面より大きい図は縮小） |
 | 閉じた後 | そのまま | ESC などで閉じたときは、起動前に前面にあったアプリ（ターミナルなど）に戻る |
 
 どちらのモードでも、コマンドはウィンドウを閉じるまで戻りません。
-Ctrl+W、Ctrl+Q でも閉じられます。
 
 ### 拡大・縮小と表示範囲の移動
 
@@ -36,11 +35,11 @@ Ctrl+W、Ctrl+Q でも閉じられます。
 | --- | --- |
 | Cmd + +（Cmd + = でも可） | 拡大 |
 | Cmd + - | 縮小 |
-| Cmd + 0 | ウィンドウに合わせる |
+| Cmd + 0 | ウィンドウに合わせる（一時表示では等倍より大きくしない） |
 | ドラッグ、スクロール | 表示範囲の移動（図がウィンドウより大きいとき） |
-| トラックパッドのピンチ | 拡大・縮小 |
+| トラックパッドのピンチ | ポインターの位置を中心に拡大・縮小 |
 
-倍率は図の等倍の 0.1〜8 倍です。拡大するとその倍率で描き直しますが、描く画像は一辺 4096 画素までなので、大きな図を大きく拡大すると粗くなります。
+Ctrl でも Cmd と同じように操作できます。拡大するとその倍率で描き直しますが、描く画像の大きさに上限があるので、大きな図を大きく拡大すると粗くなります。
 
 ### 表示する図の指定
 
@@ -69,7 +68,6 @@ Markdown に図が複数あるのに指定が無いときは、表示せずに�
 
 ## ビルド
 
-Rust 1.95 以上が必要です。
 
 ```sh
 cargo build --release
@@ -116,8 +114,8 @@ cargo install cargo-about --locked --features cli
 
 配布するときの方針:
 
-- `LICENSE` と `THIRD_PARTY_LICENSES.md` をバイナリと一緒に配る（アーカイブや `.app` の Resources に入れる）
+- バイナリを単体やアーカイブで配るときは、`LICENSE` と `THIRD_PARTY_LICENSES.md` を一緒に入れる（`scripts/bundle-macos.sh` で作る `.app` には入っている）
 - `about.toml` の許可リストにコピーレフトのライセンス（GPL・LGPL・AGPL・EPL）は入れない。許可リストに無いライセンスの依存が入ると、生成が失敗して気づける
 - MPL-2.0 のクレートは改変せずに使う。改変する場合は、そのファイルのソースを MPL-2.0 で公開する必要がある
 - merman の EPL-2.0 の ELK レイアウト（`layout-elk` / `layout-mermaid-legacy`）は有効にしない
-- フォントは同梱しない。ヒラギノなどは実行時に利用者の Mac にあるものを読むだけなので、再配布にあたらない。merman の `bundled-fonts` も有効にしていない。将来フォントを同梱する場合は、Noto Sans JP（SIL OFL 1.1）のように再配布できるものを選び、その条文も同梱する
+- フォントは同梱しない。ヒラギノなどは実行時に利用者の Mac にあるものを読むだけなので、再配布にあたらない。merman の `bundled-fonts` は有効にしない。将来フォントを同梱する場合は、Noto Sans JP（SIL OFL 1.1）のように再配布できるものを選び、その条文も同梱する

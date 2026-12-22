@@ -394,6 +394,26 @@ sequenceDiagram
     }
 
     #[test]
+    fn three_spaces_of_indent_still_open_and_close_a_fence() {
+        let text = "   ```mermaid\n   graph TD\n   ```\n";
+        let d = extract(text, InputFormat::Markdown);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].source, "graph TD\n");
+    }
+
+    #[test]
+    fn tilde_fence_allows_backticks_in_the_info_string() {
+        let text = "~~~mermaid `x`\ngraph TD\n~~~\n";
+        assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
+    }
+
+    #[test]
+    fn language_ends_at_a_comma() {
+        let text = "```mermaid,foo\ngraph TD\n```\n";
+        assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
+    }
+
+    #[test]
     fn info_string_with_attributes() {
         let text = "```{mermaid}\ngraph LR\n```\n```mermaid{caption=x}\ngraph TD\n```\n```mermaidjs\nx\n```\n";
         assert_eq!(extract(text, InputFormat::Markdown).len(), 2);

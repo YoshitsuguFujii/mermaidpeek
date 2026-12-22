@@ -71,7 +71,8 @@ impl StderrFilter {
                 return None;
             }
             let (read_end, write_end) = (fds[0], fds[1]);
-            // 子プロセスに引き継がれて書き込み側が開いたまま残ると、Drop の join が終わらなくなる。
+            // パイプの読み取り側と元の標準エラーの複製を、子プロセスへ引き継がない。
+            // 書き込み側は fd 2 として引き継がれるが、このプログラムは子プロセスを起こさない。
             libc::fcntl(read_end, libc::F_SETFD, libc::FD_CLOEXEC);
             libc::fcntl(original, libc::F_SETFD, libc::FD_CLOEXEC);
             if libc::dup2(write_end, libc::STDERR_FILENO) < 0 {

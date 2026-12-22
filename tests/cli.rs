@@ -68,8 +68,9 @@ fn unreadable_file_exits_one() {
 
 #[test]
 fn syntax_error_exits_one() {
-    let (code, _, _) = run(&["--check", "-"], "graph TD\nA[[[\n");
+    let (code, _, err) = run(&["--check", "-"], "graph TD\nA[[[\n");
     assert_eq!(code, 1);
+    assert!(err.contains("parse error"), "{err}");
 }
 
 #[test]

@@ -6,7 +6,7 @@
 //! - 通常表示: 普通のウィンドウ。閉じるボタン、Cmd+W、Cmd+Q（Ctrl+W、Ctrl+Q も）で閉じる。図はウィンドウに合わせて
 //!   拡大・縮小する（タイル型のウィンドウマネージャーで大きく配置されたときも図が小さいままにならない）。
 //! - 一時表示: 枠の目立たない最前面のウィンドウ。上記に加えて ESC と、ウィンドウの外のクリック
-//!   （ほかのアプリやウィンドウにフォーカスが移ること）で閉じる。ESC で閉じたときは、
+//!   （ほかのアプリやウィンドウにフォーカスが移ること）で閉じる。外側のクリック以外で閉じたときは、
 //!   起動前に前面にあったアプリ（呼び出し元のターミナルなど）にフォーカスを戻す。
 
 use std::num::NonZeroU32;
@@ -45,6 +45,7 @@ pub enum CloseReason {
 pub struct ClosePolicy {
     mode: Mode,
     has_been_focused: bool,
+    closed: Option<CloseReason>,
 }
 
 impl ClosePolicy {
@@ -52,11 +53,12 @@ impl ClosePolicy {
         Self {
             mode,
             has_been_focused: false,
+            closed: None,
         }
     }
 
     pub fn on_key(&self, key: &Key, modifiers: ModifiersState) -> Option<CloseReason> {
-        let command = modifiers.super_key() || modifiers.control_key();
+        let command = view::is_command(modifiers);
         match key {
             Key::Named(NamedKey::Escape) if self.mode == Mode::Transient => {
                 Some(CloseReason::Dismissed)
@@ -82,6 +84,17 @@ impl ClosePolicy {
             None
         }
     }
+
+    /// 閉じた理由を記録する。最初の理由を残す。
+    /// ESC でウィンドウを隠した後に届くフォーカス喪失で、理由が上書きされないようにするため。
+    pub fn record_close(&mut self, reason: CloseReason) {
+        self.closed.get_or_insert(reason);
+    }
+
+    /// 記録した閉じた理由。閉じずにイベントループが終わったときは None。
+    pub fn close_reason(&self) -> Option<CloseReason> {
+        self.closed
+    }
 }
 
 pub struct ViewOptions {
@@ -91,9 +104,6 @@ pub struct ViewOptions {
 
 /// 指定の倍率で描き直す関数。ウィンドウが図の等倍より大きくなったときに、ぼやけないよう使う。
 pub type Rerender = Box<dyn FnMut(f32) -> Result<Raster>>;
-
-/// 描き直すときの倍率の上限。大きすぎる画像を作らないため。
-const MAX_RENDER_SCALE: f32 = 12.0;
 
 /// ウィンドウを開き、閉じられるまで戻らない。
 pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<CloseReason> {
@@ -135,13 +145,12 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
         drag_from: None,
         cursor: (0.0, 0.0),
         state: None,
-        closed: None,
         error: None,
     };
     event_loop
         .run_app(&mut app)
         .map_err(|e| anyhow!("window event loop failed: {e}"))?;
-    let reason = app.closed.unwrap_or(CloseReason::Dismissed);
+    let reason = app.policy.close_reason().unwrap_or(CloseReason::Dismissed);
     #[cfg(target_os = "macos")]
     let mode = app.options.mode;
     let error = app.error.take();
@@ -149,7 +158,7 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
     // 前面アプリへの復帰で入力メソッドがログを書くことがあるので、復帰の後でつなぎ替えを外す。
     #[cfg(target_os = "macos")]
     {
-        if error.is_none() && should_reactivate_previous_app(mode, reason) {
+        if should_reactivate_previous_app(mode, reason, error.is_some()) {
             previous_app.reactivate();
         }
         drop(stderr_filter);
@@ -162,16 +171,18 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
 
 /// 閉じた後に、起動前の前面アプリへ戻すか。
 /// 外側をクリックして閉じたときは、クリックした先がすでに前面にあるので戻さない。
-pub fn should_reactivate_previous_app(mode: Mode, reason: CloseReason) -> bool {
-    mode == Mode::Transient && reason == CloseReason::Dismissed
+/// 失敗して終わったときは、エラーを読めるよう呼び出し元へ戻さない。
+pub fn should_reactivate_previous_app(mode: Mode, reason: CloseReason, failed: bool) -> bool {
+    !failed && mode == Mode::Transient && reason == CloseReason::Dismissed
 }
 
 /// 描き直す倍率。手元の画像の倍率（`current`）では、図の 1 単位あたりに要る画素数（`needed`）に
 /// 足りないときだけ、余裕を持たせた倍率を返す。
 /// `limited` は、手元の画像がすでに大きさの上限で縮められていること。そのときは描き直しても細かくならない。
+/// 倍率そのものに上限は設けない。画像の大きさは merman の上限が抑える。
 pub fn rerender_scale(needed: f32, current: f32, limited: bool) -> Option<f32> {
-    if !limited && needed > current * 1.01 && current < MAX_RENDER_SCALE {
-        Some((needed * 1.25).min(MAX_RENDER_SCALE))
+    if !limited && needed > current * 1.01 {
+        Some(needed * 1.25)
     } else {
         None
     }
@@ -191,10 +202,10 @@ struct App {
     modifiers: ModifiersState,
     view: View,
     /// 左ボタンを押しているあいだの、直前のカーソル位置（物理画素）。
+    /// ウィンドウの外へ出ても、ボタンを離すまで続ける。
     drag_from: Option<(f64, f64)>,
     cursor: (f64, f64),
     state: Option<WindowState>,
-    closed: Option<CloseReason>,
     error: Option<anyhow::Error>,
 }
 
@@ -218,9 +229,7 @@ impl App {
     }
 
     fn close(&mut self, event_loop: &ActiveEventLoop, reason: CloseReason) {
-        if self.closed.is_none() {
-            self.closed = Some(reason);
-        }
+        self.policy.record_close(reason);
         if let Some(state) = &self.state {
             state.window.set_visible(false);
         }
@@ -401,7 +410,6 @@ impl ApplicationHandler for App {
                     self.update_view(|v, n, w| v.pan(dx, dy, n, w));
                 }
             }
-            WindowEvent::CursorLeft { .. } => self.drag_from = None,
             WindowEvent::MouseWheel { delta, .. } => {
                 let scale = self.state.as_ref().map_or(1.0, |s| s.window.scale_factor());
                 let (dx, dy) = match delta {
@@ -414,9 +422,13 @@ impl ApplicationHandler for App {
                 self.update_view(|v, n, w| v.pan(dx, dy, n, w));
             }
             WindowEvent::PinchGesture { delta, .. } => {
-                self.update_view(|v, n, w| v.zoom_by(1.0 + delta, n, w));
+                let anchor = self.cursor;
+                self.update_view(|v, n, w| v.zoom_by(1.0 + delta, anchor, n, w));
             }
             WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.drag_from = None;
+                }
                 if let Some(reason) = self.policy.on_focus(focused) {
                     self.close(event_loop, reason);
                 }
@@ -469,6 +481,15 @@ mod tests {
                 p.on_key(&ch("q"), ModifiersState::SUPER),
                 Some(CloseReason::Dismissed)
             );
+            // Shift を一緒に押すと大文字で届く。
+            assert_eq!(
+                p.on_key(&ch("W"), ModifiersState::SUPER | ModifiersState::SHIFT),
+                Some(CloseReason::Dismissed)
+            );
+            assert_eq!(
+                p.on_key(&ch("Q"), ModifiersState::SUPER | ModifiersState::SHIFT),
+                Some(CloseReason::Dismissed)
+            );
             assert_eq!(p.on_key(&ch("w"), ModifiersState::empty()), None);
             assert_eq!(p.on_key(&ch("x"), ModifiersState::SUPER), None);
         }
@@ -490,18 +511,38 @@ mod tests {
 
     #[test]
     fn reactivates_previous_app_only_when_transient_is_dismissed() {
+        use CloseReason::{Dismissed, FocusLost};
         assert!(should_reactivate_previous_app(
             Mode::Transient,
-            CloseReason::Dismissed
+            Dismissed,
+            false
         ));
         assert!(!should_reactivate_previous_app(
             Mode::Transient,
-            CloseReason::FocusLost
+            FocusLost,
+            false
         ));
         assert!(!should_reactivate_previous_app(
             Mode::Normal,
-            CloseReason::Dismissed
+            Dismissed,
+            false
         ));
+        assert!(
+            !should_reactivate_previous_app(Mode::Transient, Dismissed, true),
+            "stay on the error"
+        );
+    }
+
+    #[test]
+    fn first_close_reason_is_kept() {
+        let mut p = ClosePolicy::new(Mode::Transient);
+        p.on_focus(true);
+        let esc = p.on_key(&Key::Named(NamedKey::Escape), ModifiersState::empty());
+        p.record_close(esc.unwrap());
+        // ESC でウィンドウを隠すとフォーカスが外れる。
+        let lost = p.on_focus(false).unwrap();
+        p.record_close(lost);
+        assert_eq!(p.close_reason(), Some(CloseReason::Dismissed));
     }
 
     #[test]
@@ -513,11 +554,10 @@ mod tests {
             "within 1% is close enough"
         );
         assert_eq!(rerender_scale(2.03, 2.0, false), Some(2.03 * 1.25));
-        assert_eq!(rerender_scale(20.0, 2.0, false), Some(MAX_RENDER_SCALE));
         assert_eq!(
-            rerender_scale(20.0, MAX_RENDER_SCALE, false),
-            None,
-            "already at the cap"
+            rerender_scale(32.0, 2.0, false),
+            Some(40.0),
+            "no fixed cap on the scale"
         );
         assert_eq!(
             rerender_scale(4.0, 2.0, true),
