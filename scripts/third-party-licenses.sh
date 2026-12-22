@@ -37,7 +37,8 @@ PY
     echo
     echo "# Notices included in dependency crates"
     echo
-    echo "Some crates translate or copy code from other projects."
+    echo "Some crates include material from other projects: translated or copied code, and fonts that"
+    echo "only optional features embed (mermaidpeek does not enable them)."
     echo "Their notices and license texts are reproduced below as shipped in each crate."
 } >>"$out"
 

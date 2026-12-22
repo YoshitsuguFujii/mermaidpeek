@@ -13,7 +13,7 @@ pub fn natural_size(raster: &Raster, window_scale: f64) -> (f64, f64) {
 }
 
 /// 画像を `rect`（物理画素、ウィンドウからはみ出してよい）に描き、ウィンドウに入る部分だけを貼る。
-/// 縮小するときは覆う画素の平均、拡大するときは最も近い画素を使う。
+/// 縮小するときは覆う画素を同じ重みで平均し、拡大するときは出力の画素の左上の角が乗る元の画素を使う。
 pub fn draw(raster: &Raster, dst: &mut [u32], dst_width: u32, dst_height: u32, rect: Rect) {
     dst.fill(BACKGROUND);
     if raster.width == 0
@@ -42,7 +42,8 @@ pub fn draw(raster: &Raster, dst: &mut [u32], dst_width: u32, dst_height: u32, r
     }
 }
 
-/// 出力の 1 画素（画像の左上から `t` 画素目）が覆う元画像の範囲（半開区間、最低 1 画素）。
+/// 出力の 1 画素（画像の左上から `t` 画素目）に使う元画像の範囲（半開区間、最低 1 画素）。
+/// 元の画素の境目にかかる分は、整数に切り捨てて数える。
 fn span(t: f64, k: f64, limit: u32) -> (u32, u32) {
     let start = ((t * k).floor().max(0.0) as u32).min(limit - 1);
     let end = (((t + 1.0) * k).floor().max(0.0) as u32).clamp(start + 1, limit);

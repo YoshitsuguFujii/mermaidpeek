@@ -37,7 +37,7 @@ fn list_prints_diagrams_and_exits_zero() {
 #[test]
 fn list_without_diagrams_exits_two() {
     let (code, out, err) = run(
-        &["--list", "--format", "markdown", "-"],
+        &["--list", "-"],
         "no diagram here\n```rust\n```\n",
     );
     assert_eq!(code, 2);

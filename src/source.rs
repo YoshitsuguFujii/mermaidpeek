@@ -1,8 +1,5 @@
 //! 入力テキストから Mermaid の図を取り出し、表示する 1 つを選ぶ。
-//!
-//! 並行して動く複数の AI セッションが同じ CLI を呼んでも取り違えないよう、
 //! 表示対象は「どのファイル（または標準入力）の、どの図か」を呼び出し側が明示する。
-//! 「最後に描いた図」のようなグローバルな状態は持たない。
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -146,10 +143,11 @@ pub fn resolve_format(format: InputFormat, path: Option<&Path>, text: &str) -> I
             _ => {}
         }
     }
-    if extract(text, InputFormat::Markdown).is_empty() {
-        InputFormat::Mermaid
-    } else {
+    // コードブロックが 1 つでもあれば Markdown とみなす。mermaid のブロックが無ければ「図が無い」になる。
+    if text.lines().any(|line| parse_opening_fence(line).is_some()) {
         InputFormat::Markdown
+    } else {
+        InputFormat::Mermaid
     }
 }
 
@@ -402,6 +400,31 @@ sequenceDiagram
     }
 
     #[test]
+    fn four_spaces_of_indent_do_not_close_a_fence() {
+        let text = "```mermaid\ngraph TD\n    ```\n```\n";
+        let d = extract(text, InputFormat::Markdown);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].source, "graph TD\n    ```\n");
+    }
+
+    #[test]
+    fn summary_is_cut_at_sixty_characters() {
+        let diagram = |first: String| Diagram {
+            index: 1,
+            start_line: 1,
+            end_line: 1,
+            source: first,
+        };
+        let sixty = "あ".repeat(60);
+        assert_eq!(diagram(sixty.clone()).summary(), sixty);
+        let sixty_one = "あ".repeat(61);
+        assert_eq!(
+            diagram(sixty_one).summary(),
+            format!("{}…", "あ".repeat(59))
+        );
+    }
+
+    #[test]
     fn tilde_fence_allows_backticks_in_the_info_string() {
         let text = "~~~mermaid `x`\ngraph TD\n~~~\n";
         assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
@@ -438,6 +461,15 @@ sequenceDiagram
         assert_eq!(
             resolve_format(InputFormat::Auto, None, "graph TD\nA-->B"),
             InputFormat::Mermaid
+        );
+        assert_eq!(
+            resolve_format(
+                InputFormat::Auto,
+                None,
+                "# Notes\n```rust\nfn main() {}\n```\n"
+            ),
+            InputFormat::Markdown,
+            "Markdown without a mermaid block has no diagram"
         );
         assert_eq!(
             resolve_format(InputFormat::Mermaid, Some(md), DOC),
@@ -512,6 +544,11 @@ sequenceDiagram
             (PathBuf::from("notes.md:0"), None)
         );
         assert_eq!(split_path_line(":5", none), (PathBuf::from(":5"), None));
+        assert_eq!(
+            split_path_line("a.md:abc", none),
+            (PathBuf::from("a.md:abc"), None),
+            "only digits after the colon are a line"
+        );
         let all = |_: &Path| true;
         assert_eq!(
             split_path_line("weird:42", all),

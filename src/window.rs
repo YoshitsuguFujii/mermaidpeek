@@ -106,7 +106,7 @@ pub struct ViewOptions {
 pub type Rerender = Box<dyn FnMut(f32) -> Result<Raster>>;
 
 /// ウィンドウを開き、閉じられるまで戻らない。
-pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<CloseReason> {
+pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<()> {
     #[cfg(target_os = "macos")]
     let previous_app = crate::macos::PreviousApp::capture();
     // ウィンドウを閉じた後に入力メソッドが出す無害なログを、呼び出し元のターミナルに残さない。
@@ -137,19 +137,20 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
 
     let mut app = App {
         raster,
-        rerender: Some(rerender),
+        rerenderer: Rerenderer::new(rerender),
         policy: ClosePolicy::new(options.mode),
         view: View::new(options.mode == Mode::Normal),
         options,
         modifiers: ModifiersState::empty(),
         drag_from: None,
-        cursor: (0.0, 0.0),
+        cursor: None,
         state: None,
         error: None,
     };
     event_loop
         .run_app(&mut app)
         .map_err(|e| anyhow!("window event loop failed: {e}"))?;
+    #[cfg(target_os = "macos")]
     let reason = app.policy.close_reason().unwrap_or(CloseReason::Dismissed);
     #[cfg(target_os = "macos")]
     let mode = app.options.mode;
@@ -163,10 +164,10 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<C
         }
         drop(stderr_filter);
     }
-    if let Some(error) = error {
-        return Err(error);
+    match error {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
-    Ok(reason)
 }
 
 /// 閉じた後に、起動前の前面アプリへ戻すか。
@@ -188,6 +189,34 @@ pub fn rerender_scale(needed: f32, current: f32, limited: bool) -> Option<f32> {
     }
 }
 
+/// 描き直す関数を持ち、失敗したら以後は呼ばない。ウィンドウなしでテストできるよう分けている。
+struct Rerenderer {
+    rerender: Option<Rerender>,
+}
+
+impl Rerenderer {
+    fn new(rerender: Rerender) -> Self {
+        Self {
+            rerender: Some(rerender),
+        }
+    }
+
+    /// 要る画素数（`needed`）に手元の画像が足りなければ描き直し、新しい画像を返す。
+    /// 失敗したら理由を 1 度だけ伝え、以後は手元の画像を拡大して使う。
+    fn refresh(&mut self, raster: &Raster, needed: f32) -> Option<Raster> {
+        let scale = rerender_scale(needed, raster.scale, raster.limited)?;
+        let rerender = self.rerender.as_mut()?;
+        match rerender(scale) {
+            Ok(raster) => Some(raster),
+            Err(e) => {
+                eprintln!("mermaidpeek: could not re-render at a higher scale: {e:#}");
+                self.rerender = None;
+                None
+            }
+        }
+    }
+}
+
 struct WindowState {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
@@ -195,8 +224,7 @@ struct WindowState {
 
 struct App {
     raster: Raster,
-    /// 描き直しに失敗したら None にして、以後は手元の画像を拡大して使う。
-    rerender: Option<Rerender>,
+    rerenderer: Rerenderer,
     options: ViewOptions,
     policy: ClosePolicy,
     modifiers: ModifiersState,
@@ -204,7 +232,8 @@ struct App {
     /// 左ボタンを押しているあいだの、直前のカーソル位置（物理画素）。
     /// ウィンドウの外へ出ても、ボタンを離すまで続ける。
     drag_from: Option<(f64, f64)>,
-    cursor: (f64, f64),
+    /// カーソルの位置（物理画素）。まだ動いていなければ None。
+    cursor: Option<(f64, f64)>,
     state: Option<WindowState>,
     error: Option<anyhow::Error>,
 }
@@ -316,17 +345,8 @@ impl App {
             .zoom(blit::natural_size(&self.raster, window_scale), window);
         // 図の 1 単位あたりに要る画素数が手元の画像より多ければ、余裕を持たせて描き直す。
         let needed = (window_scale * zoom) as f32;
-        if let Some(scale) = rerender_scale(needed, self.raster.scale, self.raster.limited)
-            && let Some(rerender) = self.rerender.as_mut()
-        {
-            match rerender(scale) {
-                Ok(raster) => self.raster = raster,
-                Err(e) => {
-                    // 以後は手元の画像を拡大して使う。理由は 1 度だけ伝える。
-                    eprintln!("mermaidpeek: could not re-render at a higher scale: {e:#}");
-                    self.rerender = None;
-                }
-            }
+        if let Some(raster) = self.rerenderer.refresh(&self.raster, needed) {
+            self.raster = raster;
         }
         let rect = self
             .view
@@ -400,13 +420,13 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => {
-                self.drag_from = (state == ElementState::Pressed).then_some(self.cursor);
+                self.drag_from = self.cursor.filter(|_| state == ElementState::Pressed);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = (position.x, position.y);
+                self.cursor = Some((position.x, position.y));
                 if let Some((x0, y0)) = self.drag_from {
                     let (dx, dy) = (position.x - x0, position.y - y0);
-                    self.drag_from = Some(self.cursor);
+                    self.drag_from = self.cursor;
                     self.update_view(|v, n, w| v.pan(dx, dy, n, w));
                 }
             }
@@ -422,8 +442,12 @@ impl ApplicationHandler for App {
                 self.update_view(|v, n, w| v.pan(dx, dy, n, w));
             }
             WindowEvent::PinchGesture { delta, .. } => {
-                let anchor = self.cursor;
-                self.update_view(|v, n, w| v.zoom_by(1.0 + delta, anchor, n, w));
+                let cursor = self.cursor;
+                self.update_view(|v, n, w| {
+                    // カーソルがまだ動いていなければ、キー操作と同じくウィンドウの中心を保つ。
+                    let anchor = cursor.unwrap_or((w.0 / 2.0, w.1 / 2.0));
+                    v.zoom_by(1.0 + delta, anchor, n, w)
+                });
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
@@ -553,6 +577,10 @@ mod tests {
             None,
             "within 1% is close enough"
         );
+        assert!(
+            rerender_scale((2.0f32 * 1.01).next_up(), 2.0, false).is_some(),
+            "just past 1%"
+        );
         assert_eq!(rerender_scale(2.03, 2.0, false), Some(2.03 * 1.25));
         assert_eq!(
             rerender_scale(32.0, 2.0, false),
@@ -579,5 +607,37 @@ mod tests {
         let mut p = ClosePolicy::new(Mode::Normal);
         p.on_focus(true);
         assert_eq!(p.on_focus(false), None);
+    }
+
+    fn raster(scale: f32) -> Raster {
+        Raster {
+            width: 1,
+            height: 1,
+            scale,
+            limited: false,
+            rgba: vec![0, 0, 0, 255],
+        }
+    }
+
+    #[test]
+    fn rerenderer_stops_after_a_failure() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let calls = Rc::new(Cell::new(0));
+        let counter = calls.clone();
+        let mut r = Rerenderer::new(Box::new(move |_| {
+            counter.set(counter.get() + 1);
+            Err(anyhow!("out of memory"))
+        }));
+        assert!(r.refresh(&raster(1.0), 4.0).is_none());
+        assert!(r.refresh(&raster(1.0), 4.0).is_none());
+        assert_eq!(calls.get(), 1, "not called again after failing");
+    }
+
+    #[test]
+    fn rerenderer_renders_only_when_needed() {
+        let mut r = Rerenderer::new(Box::new(|scale| Ok(raster(scale))));
+        assert!(r.refresh(&raster(2.0), 2.0).is_none());
+        assert_eq!(r.refresh(&raster(2.0), 4.0).map(|r| r.scale), Some(5.0));
     }
 }

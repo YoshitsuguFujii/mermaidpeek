@@ -9,7 +9,7 @@ use winit::keyboard::{Key, ModifiersState};
 /// 1 回のキー操作で変える倍率。
 pub const ZOOM_STEP: f64 = 1.25;
 /// 操作で変えられる倍率の下限と上限（図の等倍に対する比）。
-/// ウィンドウに合わせた倍率がこの外にあるときは、そこから外へは動かさないだけにする。
+/// ウィンドウに合わせた倍率や今の倍率がこの外にあるときは、範囲をそこまで広げる。
 pub const MIN_ZOOM: f64 = 0.1;
 pub const MAX_ZOOM: f64 = 8.0;
 /// マウスホイールの 1 行あたりの移動量（ポイント）。
@@ -100,7 +100,8 @@ impl View {
         self.zoom_to(next, center, natural, window);
     }
 
-    /// ピンチで倍率を `factor` 倍にする。`anchor`（ウィンドウ内の物理画素）に見えている点を動かさない。
+    /// ピンチで倍率を `factor` 倍にする。`anchor`（ウィンドウ内の物理画素）に見えている点を保つ。
+    /// 図の端がウィンドウの内側に入るときは、端に寄せる分だけ動く。
     pub fn zoom_by(
         &mut self,
         factor: f64,
@@ -112,11 +113,15 @@ impl View {
         self.zoom_to(current * factor, anchor, natural, window);
     }
 
-    /// `anchor` に見えている点を保ったまま倍率を変える。
+    /// `anchor` に見えている点を保ったまま倍率を変える（端に寄せる分を除く）。
     fn zoom_to(&mut self, zoom: f64, anchor: (f64, f64), natural: (f64, f64), window: (f64, f64)) {
         let current = self.zoom(natural, window);
-        // 今の倍率が範囲の外でも、操作と逆の向きへは動かさない。
-        let next = zoom.clamp(MIN_ZOOM.min(current), MAX_ZOOM.max(current));
+        // 今の倍率やフィットの倍率が範囲の外でも、操作と逆の向きへ動かさず、フィットまでは戻れるようにする。
+        let fit = self.fit_zoom(natural, window);
+        let next = zoom.clamp(
+            MIN_ZOOM.min(current).min(fit),
+            MAX_ZOOM.max(current).max(fit),
+        );
         let ratio = next / current;
         // 画像の中心から anchor までの距離が ratio 倍になるよう、中心を動かす。
         let center = (
@@ -220,6 +225,8 @@ mod tests {
         );
         v.apply(ViewCommand::ZoomOut, tiny, WINDOW);
         assert_eq!(v.zoom(tiny, WINDOW), fit / ZOOM_STEP);
+        v.apply(ViewCommand::ZoomIn, tiny, WINDOW);
+        assert_eq!(v.zoom(tiny, WINDOW), fit, "zoom in goes back to the fit");
 
         // 大きな図を一時表示で縮めると、倍率は下限の 0.1 を下回る。
         let huge = (10_000.0, 100.0);
@@ -234,6 +241,8 @@ mod tests {
         );
         v.apply(ViewCommand::ZoomIn, huge, WINDOW);
         assert_eq!(v.zoom(huge, WINDOW), fit * ZOOM_STEP);
+        v.apply(ViewCommand::ZoomOut, huge, WINDOW);
+        assert_eq!(v.zoom(huge, WINDOW), fit, "zoom out goes back to the fit");
     }
 
     #[test]

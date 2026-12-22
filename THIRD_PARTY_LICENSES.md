@@ -8,8 +8,9 @@ and from the repositories linked below.
 
 ## Overview
 
-Licenses of the Rust crates. Notices that crates ship for code translated or copied from other
-projects, with their own licenses, are appended at the end of this file.
+Licenses of the Rust crates. Notices that crates ship for material taken from other projects
+(translated or copied code, and fonts used only by optional features), with their own licenses,
+are appended at the end of this file.
 
 - MIT License
 - Unicode License v3
@@ -4737,7 +4738,8 @@ the following restrictions:
 
 # Notices included in dependency crates
 
-Some crates translate or copy code from other projects.
+Some crates include material from other projects: translated or copied code, and fonts that
+only optional features embed (mermaidpeek does not enable them).
 Their notices and license texts are reproduced below as shipped in each crate.
 
 ## merman-core 0.13.1

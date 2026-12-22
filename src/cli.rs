@@ -16,7 +16,7 @@ use crate::source::{self, Diagram, InputFormat, Selector};
 ///   mermaidpeek --transient notes.md:42      # notes.md の 42 行目を含む図を一時表示
 ///   mermaidpeek --index 2 notes.md           # 2 番目の図
 ///   pbpaste | mermaidpeek --transient        # 標準入力
-///   mermaidpeek --list notes.md              # 図の一覧（番号・行範囲・種類）
+///   mermaidpeek --list notes.md              # 図の一覧（番号・行範囲・説明）
 #[derive(Debug, Parser)]
 #[command(name = "mermaidpeek", version, verbatim_doc_comment)]
 pub struct Args {
@@ -36,7 +36,7 @@ pub struct Args {
     #[arg(short, long, value_name = "LINE")]
     pub line: Option<usize>,
 
-    /// 図の一覧を「番号<TAB>開始行-終了行<TAB>種類」で出して終わる。
+    /// 図の一覧を「番号<TAB>開始行-終了行<TAB>説明」で出して終わる。説明は図の最初の意味のある行。
     #[arg(long, conflicts_with_all = ["check", "transient", "index", "line", "title", "scale"])]
     pub list: bool,
 
@@ -186,7 +186,6 @@ mod tests {
     #[test]
     fn index_and_line_conflict() {
         assert!(Args::try_parse_from(["mermaidpeek", "-n", "1", "-l", "3", "a.md"]).is_err());
-        assert!(Args::try_parse_from(["mermaidpeek", "--list", "--transient", "a.md"]).is_err());
         assert!(Args::try_parse_from(["mermaidpeek", "--scale", "0", "a.md"]).is_err());
     }
 
@@ -201,7 +200,14 @@ mod tests {
 
     #[test]
     fn list_conflicts_with_check_and_selectors() {
-        for extra in [["--check", "a.md"], ["-n", "2"], ["-l", "3"]] {
+        for extra in [
+            ["--check", "a.md"],
+            ["-n", "2"],
+            ["-l", "3"],
+            ["--title", "x"],
+            ["--scale", "3"],
+            ["--transient", "a.md"],
+        ] {
             let mut v = vec!["mermaidpeek", "--list"];
             v.extend_from_slice(&extra);
             assert!(Args::try_parse_from(v).is_err(), "{extra:?}");

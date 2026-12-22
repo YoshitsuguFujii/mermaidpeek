@@ -11,7 +11,7 @@ mermaidpeek diagram.mmd                 # 通常表示
 mermaidpeek --transient diagram.mmd     # 一時表示（ESC か外側のクリックで閉じる）
 mermaidpeek notes.md:42                 # notes.md の 42 行目を含む ```mermaid ブロック
 mermaidpeek --index 2 notes.md          # notes.md の 2 番目の図
-mermaidpeek --list notes.md             # 図の一覧: 番号<TAB>開始行-終了行<TAB>図の最初の行
+mermaidpeek --list notes.md             # 図の一覧: 番号<TAB>開始行-終了行<TAB>説明（図の最初の意味のある行）
 pbpaste | mermaidpeek --transient       # 標準入力（Mermaid でも Markdown でもよい）
 mermaidpeek --check notes.md:42         # ウィンドウを開かずに描けるか確かめる
 ```
