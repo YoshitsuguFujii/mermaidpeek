@@ -12,7 +12,7 @@ mermaidpeek --transient diagram.mmd     # 一時表示
 mermaidpeek notes.md:42                 # notes.md の 42 行目を含む ```mermaid ブロック
 mermaidpeek --index 2 notes.md          # notes.md の 2 番目の図
 mermaidpeek --list notes.md             # 図の一覧（書式は --help）
-pbpaste | mermaidpeek --transient       # 標準入力（Mermaid でも Markdown でもよい）
+pbpaste | mermaidpeek --transient       # 標準入力（Mermaid か、コードブロックのある Markdown）
 mermaidpeek --check notes.md:42         # ウィンドウを開かずに描けるか確かめる
 ```
 
@@ -50,6 +50,12 @@ Ctrl でも Cmd と同じように操作できます。拡大するとその倍�
 
 Markdown に図が複数あるのに指定が無いときは、表示せずに一覧を出して終了します。
 引用（`>`）の中や、リストの中で 4 文字以上字下げした ```` ```mermaid ```` ブロックは見つけません。
+HTML コメント（`<!--` 〜 `-->`）の中のブロックは、図として扱いません。CommonMark と同じく、コメントは
+`-->` を含む最初の行で終わるので、矢印 `-->` のある図をコメントにすると、その行より後はコメントになりません。
+
+標準入力など拡張子の無い入力は、コードブロックが 1 つも無ければ全体を Mermaid として扱います。
+図の無い Markdown をそのまま渡すと、図が無いとは判定されず、描画のエラー（終了コード 1）になります。
+Markdown として読ませたいときは `--format markdown` を付けます。
 
 ### 終了コード
 

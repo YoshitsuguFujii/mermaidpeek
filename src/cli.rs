@@ -44,7 +44,8 @@ pub struct Args {
     #[arg(long)]
     pub check: bool,
 
-    /// 入力の形式。
+    /// 入力の形式。auto は拡張子で決め、拡張子が無いか知らないものなら、コードブロックが 1 つでもあれば
+    /// Markdown、無ければ全体を Mermaid として扱う。
     #[arg(long, value_enum, default_value_t = InputFormat::Auto)]
     pub format: InputFormat,
 

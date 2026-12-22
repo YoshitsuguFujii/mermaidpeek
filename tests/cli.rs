@@ -43,6 +43,27 @@ fn list_without_diagrams_exits_two() {
 }
 
 #[test]
+fn markdown_without_code_blocks_needs_the_format_option() {
+    let doc = "# 設計書\n\n説明文です\n";
+    // コードブロックが無いと、自動判定では全体を Mermaid として扱う（README に書いた制約）。
+    let (code, out, _) = run(&["--list", "-"], doc);
+    assert_eq!(code, 0);
+    assert_eq!(out, "1\t1-3\t# 設計書\n");
+    // --format markdown を付ければ、図が無いと判定する。
+    let (code, _, err) = run(&["--list", "--format", "markdown", "-"], doc);
+    assert_eq!(code, 2);
+    assert!(err.contains("no Mermaid diagram"), "{err}");
+}
+
+#[test]
+fn list_skips_diagrams_in_html_comments() {
+    let doc = "<!--\n```mermaid\npie\n```\n-->\n```mermaid\ngraph TD\n```\n";
+    let (code, out, _) = run(&["--list", "-"], doc);
+    assert_eq!(code, 0);
+    assert_eq!(out, "1\t6-8\tgraph TD\n");
+}
+
+#[test]
 fn ambiguous_selection_exits_two_with_the_list() {
     let (code, _, err) = run(&["--check", "-"], TWO);
     assert_eq!(code, 2);

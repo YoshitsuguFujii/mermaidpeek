@@ -192,18 +192,25 @@ struct OpenFence {
 /// CommonMark のフェンス付きコードブロックのうち、言語が mermaid のものを取り出す。
 /// 言語は情報文字列の最初の語から先頭の `{` と `.` を除き、`{`・`}`・`,` より前を大文字・小文字を区別せずに比べる
 /// （`mermaid`、`Mermaid`、`{mermaid}`、`{.mermaid}`、`mermaid{caption=x}` を受け付ける）。
-/// 他の言語のコードブロックの中にある ```mermaid は図として扱わない。
+/// 他の言語のコードブロックの中や、HTML コメント（`<!--` で始まる行から `-->` を含む行まで）の中にある
+/// ```mermaid は図として扱わない。
 fn extract_markdown(text: &str) -> Vec<Diagram> {
     let mut diagrams = Vec::new();
     let mut open: Option<OpenFence> = None;
+    let mut in_comment = false;
     let mut last_line = 0;
 
     for (i, raw) in text.lines().enumerate() {
         let line_no = i + 1;
         last_line = line_no;
         match open.as_mut() {
+            None if in_comment => in_comment = !raw.contains("-->"),
             None => {
-                if let Some((ch, len, indent, info)) = parse_opening_fence(raw) {
+                if let Some(rest) =
+                    strip_up_to_three_spaces(raw).and_then(|r| r.strip_prefix("<!--"))
+                {
+                    in_comment = !rest.contains("-->");
+                } else if let Some((ch, len, indent, info)) = parse_opening_fence(raw) {
                     let lang = info.split_whitespace().next().unwrap_or("");
                     let lang = lang.trim_start_matches('{').trim_start_matches('.');
                     let lang = lang.split(['{', '}', ',']).next().unwrap_or("");
@@ -249,6 +256,12 @@ fn push_diagram(diagrams: &mut Vec<Diagram>, fence: OpenFence, end_line: usize) 
 
 fn leading_spaces(line: &str) -> usize {
     line.bytes().take_while(|b| *b == b' ').count()
+}
+
+/// 字下げが 3 文字以下なら、字下げを除いた残りを返す（CommonMark でブロックを始められる位置）。
+fn strip_up_to_three_spaces(line: &str) -> Option<&str> {
+    let indent = leading_spaces(line);
+    (indent <= 3).then(|| &line[indent..])
 }
 
 fn parse_opening_fence(line: &str) -> Option<(char, usize, usize, &str)> {
@@ -600,6 +613,33 @@ sequenceDiagram
             resolve_format(InputFormat::Auto, None, text),
             InputFormat::Markdown
         );
+    }
+
+    #[test]
+    fn skips_diagrams_inside_html_comments() {
+        let text = "<!--\n```mermaid\ngraph TD\n  A --- B\n```\n-->\n\n<!-- note -->\n```mermaid\nsequenceDiagram\n```\n";
+        let diagrams = extract(text, InputFormat::Markdown);
+        assert_eq!(diagrams.len(), 1);
+        assert_eq!(diagrams[0].index, 1);
+        assert_eq!(diagrams[0].source.trim_end(), "sequenceDiagram");
+        assert_eq!(diagrams[0].start_line, 9);
+    }
+
+    #[test]
+    fn html_comment_ends_at_the_first_arrow_like_commonmark() {
+        // コメントは --> を含む最初の行で終わる。後ろの ``` は言語の無いブロックを開くので、図は無い。
+        let text = "<!--\n```mermaid\ngraph TD\n    A --> B\n```\n-->\n";
+        assert!(extract(text, InputFormat::Markdown).is_empty());
+    }
+
+    #[test]
+    fn comment_markers_inside_a_code_block_are_text() {
+        // 他の言語のブロックの中の <!-- はコメントを始めないので、後の図は見つかる。
+        let text = "```html\n<!--\n```\n```mermaid\ngraph TD\n```\n";
+        assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
+        // 4 文字以上字下げした <!-- もコメントを始めない。
+        let text = "    <!--\n```mermaid\ngraph TD\n```\n";
+        assert_eq!(extract(text, InputFormat::Markdown).len(), 1);
     }
 
     #[test]
