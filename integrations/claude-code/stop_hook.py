@@ -1,6 +1,6 @@
 """Claude Code の Stop フック。返答の Mermaid の図を保存し、herdr で開けるリンクを画面に出す。
 
-    /usr/bin/python3 stop_hook.py --mermaidpeek <絶対パス>
+    /usr/bin/python3 -E stop_hook.py --mermaidpeek <絶対パス>
 """
 import json
 import os
@@ -25,29 +25,31 @@ def main():
     if b"mermaid" not in reply.lower():
         return
     try:
-        message = links(event["session_id"], reply)
+        message = report(event["session_id"], reply)
     except viewer.ViewerError as error:
         message = f"mermaidpeek: 図のリンクを作れません。{viewer.single_line(str(error))}"
     if message:
         print(json.dumps({"systemMessage": message}))
 
 
-def links(session_id, reply):
+def report(session_id, reply):
     lines = reply.split(b"\n")
-    messages = []
+    links = []
+    failures = []
     for index, start, end, summary in list_diagrams(reply):
         block = b"\n".join(lines[start - 1 : end]) + b"\n"
         try:
             ref = diagram_store.save(session_id, block)
         except (OSError, ValueError) as error:
-            raise viewer.ViewerError(f"~/.cache/mermaidpeek に保存できません: {error}") from error
-        messages.append(hyperlink(ref.url(), viewer.single_line(f"図{index} {summary}")))
-    if messages:
+            failures.append(f"図{index} を ~/.cache/mermaidpeek に保存できません: {error}")
+            continue
+        links.append(hyperlink(ref.url(), viewer.single_line(f"図{index} {summary}")))
+    if links:
         try:
             diagram_store.prune(time.time())
         except OSError as error:
-            messages.append(f"mermaidpeek: 古い図を消せません。{viewer.single_line(str(error))}")
-    return "\n".join(messages)
+            failures.append(f"古い図を消せません: {error}")
+    return "\n".join(links + [f"mermaidpeek: {viewer.single_line(line)}" for line in failures])
 
 
 def list_diagrams(reply):
@@ -55,8 +57,8 @@ def list_diagrams(reply):
     result = viewer.run(
         mermaidpeek_path(), ["--format", "markdown", "--list", "-"], input=reply, timeout=5
     )
-    # 終了コード 2 は、引数の誤りにも使われる。
-    if result.returncode == 2 and b"no Mermaid diagram found" in result.stderr:
+    # 終了コードでは見分けられない。図が無いときの 2 は、引数の誤りにも使われる。
+    if b"no Mermaid diagram found" in result.stderr:
         return []
     viewer.require_success(result)
     rows = result.stdout.decode("utf-8", "replace").rstrip("\n").split("\n")

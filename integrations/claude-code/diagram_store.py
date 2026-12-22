@@ -19,7 +19,7 @@ RETENTION_DAYS = 14
 _URL_PREFIX = "http://127.0.0.1:9/mermaidpeek/"
 _SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _NAME = re.compile(r"[0-9a-f]{32}\.md")
-_TEMPORARY_NAME = re.compile(rf"\.{_NAME.pattern}\.[0-9a-f]{{16}}")
+_TEMPORARY_NAME = re.compile(rf"\.{_NAME.pattern}\.[0-9a-f]+")
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,7 @@ def open_diagram(ref):
 def prune(now):
     """`now`（UNIX 時刻）の時点で保存期間を過ぎた図と、空のディレクトリを消す。
 
-    ほかのプロセスが置き場を使っている間は何もしない。待つと、リンクの表示まで止まる。
+    ほかのプロセスが保存や掃除をしている間は何もしない。待つと、リンクの表示まで止まる。
     """
     expiry = now - RETENTION_DAYS * 24 * 60 * 60
     errors = []

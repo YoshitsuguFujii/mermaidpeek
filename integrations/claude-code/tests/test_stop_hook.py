@@ -164,6 +164,10 @@ class FailureTest(IntegrationTestCase):
     def test_図の一覧を得られないときは理由を画面に出す(self):
         cases = {
             "失敗": ({"FAKE_EXIT": "1", "FAKE_STDERR": "壊れた\x1b[31m\n2 行目\n"}, "壊れた"),
+            "先に別のログが出る失敗": (
+                {"FAKE_EXIT": "1", "FAKE_STDERR": "log\nmermaidpeek: warn\nmermaidpeek: 本当の理由\n"},
+                "本当の理由",
+            ),
             "引数の誤り": ({"FAKE_EXIT": "2", "FAKE_STDERR": "error: unexpected"}, "unexpected"),
             "違う形の出力": ({"FAKE_STDOUT": "hello\n"}, "一覧を読めません"),
             "終わらない": ({"FAKE_SLEEP": "60"}, "秒たっても終わりません"),
@@ -183,6 +187,18 @@ class FailureTest(IntegrationTestCase):
             with self.subTest(session):
                 self.assert_reported(self.run_hook(BLOCK, session=session), "保存できません")
         self.assertFalse(self.root.exists())
+
+    def test_保存できない図があってもほかの図のリンクは出す(self):
+        blocks = [f"```mermaid\npie\ntitle {number}\n```\n" for number in range(3)]
+        ((url, _),) = self.links(self.run_hook(blocks[1]))
+        saved = self.root / SESSION / url.rsplit("/", 1)[1]
+        saved.unlink()
+        saved.mkdir()
+        first, third, failure = self.run_hook("".join(blocks)).split("\n")
+        self.assertEqual(
+            [text for _, text in self.links(f"{first}\n{third}")], ["図1 pie", "図3 pie"]
+        )
+        self.assert_reported(failure, "図2 を ~/.cache/mermaidpeek に保存できません")
 
     def test_置き場を作れないときは理由を画面に出す(self):
         self.root.parent.mkdir()

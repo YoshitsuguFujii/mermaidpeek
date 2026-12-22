@@ -48,9 +48,10 @@ class RetentionTest(IntegrationTestCase):
         old = NOW - 15 * DAY
         outside = self.work / "outside"
         outside.mkdir()
-        target = outside / "target.md"
+        target = outside / KEPT
         target.write_text(BLOCK)
         os.utime(target, (old, old))
+        # セッションの symlink をたどると消えるように、図の名前で置く。
         self.root.mkdir(parents=True)
         (self.root / SESSION).symlink_to(outside)
         link = self.root / OTHER_SESSION / EXPIRED

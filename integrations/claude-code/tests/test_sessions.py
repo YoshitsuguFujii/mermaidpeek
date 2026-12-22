@@ -1,3 +1,6 @@
+import fcntl
+import os
+import subprocess
 import uuid
 
 from support import IntegrationTestCase
@@ -12,6 +15,18 @@ def diagram(session, reply, number):
 
 
 class ConcurrentSessionsTest(IntegrationTestCase):
+    def test_掃除の間は保存を待ち終わってから図を保存する(self):
+        self.root.mkdir(parents=True)
+        root = os.open(self.root, os.O_RDONLY)
+        self.addCleanup(os.close, root)
+        fcntl.flock(root, fcntl.LOCK_EX)
+        hook = self.start_hook(SHARED)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            hook.wait(timeout=2)
+        self.assertEqual(list(self.root.iterdir()), [])
+        fcntl.flock(root, fcntl.LOCK_UN)
+        self.assertEqual(len(self.links(self.finish_hook(hook))), 1)
+
     def test_多数のセッションが同時に保存しても各リンクは自分のセッションの自分の図を開く(self):
         sessions = [str(uuid.uuid4()) for _ in range(SESSIONS)]
         # 掃除が消す空のディレクトリを先に置き、保存とほかのセッションの掃除を重ねる。

@@ -15,7 +15,7 @@ from pathlib import Path
 
 INTEGRATION = Path(__file__).resolve().parent.parent
 REPOSITORY = INTEGRATION.parent.parent
-PYTHON = "/usr/bin/python3"
+PYTHON = ("/usr/bin/python3", "-E")
 SESSION = "11111111-2222-4333-8444-555555555555"
 
 sys.path.insert(0, str(INTEGRATION))
@@ -38,7 +38,7 @@ if name == "mermaidpeek":
 
 # 持ち主の違うファイルは root でないと作れないので、FOREIGN_INODE の持ち主だけを変えて見せる。
 FOREIGN_OWNER_LAUNCHER = [
-    PYTHON,
+    *PYTHON,
     "-c",
     """
 import os, runpy, sys
@@ -65,7 +65,7 @@ del sys.argv[:2]
 sys.path.insert(0, os.path.dirname(sys.argv[0]))
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    return [PYTHON, "-c", code, str(mask)]
+    return [*PYTHON, "-c", code, str(mask)]
 
 
 def real_mermaidpeek():
@@ -105,7 +105,7 @@ class IntegrationTestCase(unittest.TestCase):
         )
 
     def start_hook(
-        self, reply, session=SESSION, arguments=None, variables={}, launcher=(PYTHON,)
+        self, reply, session=SESSION, arguments=None, variables={}, launcher=PYTHON
     ):
         if arguments is None:
             arguments = ["--mermaidpeek", real_mermaidpeek()]
@@ -134,7 +134,7 @@ class IntegrationTestCase(unittest.TestCase):
         self.assertNotIn(None, matches, repr(message))
         return [match.groups() for match in matches]
 
-    def start_click(self, url, config=None, variables={}, launcher=(PYTHON,)):
+    def start_click(self, url, config=None, variables={}, launcher=PYTHON):
         """クリックを始め、プロセスと、偽物の記録が入るディレクトリを返す。config が False なら設定を置かない。"""
         record = self.work / f"click-{uuid.uuid4()}"
         config_dir = record / "config"

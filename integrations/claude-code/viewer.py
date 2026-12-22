@@ -24,7 +24,10 @@ def run(path, arguments, **options):
 def require_success(result):
     if result.returncode != 0:
         lines = result.stderr.decode("utf-8", "replace").strip().split("\n")
-        raise ViewerError(f"mermaidpeek が失敗しました（終了コード {result.returncode}）: {lines[0]}")
+        # 失敗の理由は最後に書かれる。その前に、macOS のログや描画の警告が出ていることがある。
+        own = [line for line in lines if line.startswith("mermaidpeek: ")]
+        reason = own[-1] if own else lines[0]
+        raise ViewerError(f"mermaidpeek が失敗しました（終了コード {result.returncode}）: {reason}")
 
 
 def single_line(text):

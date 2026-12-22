@@ -8,7 +8,8 @@ platforms = ["macos"]
 [[actions]]
 id = "open-diagram"
 title = "mermaidpeek で図を開く"
-command = ["/usr/bin/python3", "open_diagram.py"]
+# -E が無いと、PYTHONPATH にある同じ名前のファイルが標準ライブラリの代わりに読まれる。
+command = ["/usr/bin/python3", "-E", "open_diagram.py"]
 
 # 形の違う URL もここで受ける。厳しい pattern にすると、合わない URL を herdr がブラウザーで開く。
 [[link_handlers]]

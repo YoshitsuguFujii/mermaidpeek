@@ -1,8 +1,15 @@
 import json
 import os
 import re
+import subprocess
 
-from support import FOREIGN_OWNER_LAUNCHER, INTEGRATION, SESSION, IntegrationTestCase
+from support import (
+    FOREIGN_OWNER_LAUNCHER,
+    INTEGRATION,
+    SESSION,
+    IntegrationTestCase,
+    real_mermaidpeek,
+)
 
 BLOCK = "```mermaid\ngraph TD\nA-->B\n```\n"
 
@@ -20,6 +27,19 @@ class OpenDiagramTest(IntegrationTestCase):
         manifest = (INTEGRATION / "herdr-plugin.toml").read_text()
         (pattern,) = re.findall(r"^pattern = '(.*)'$", manifest, re.MULTILINE)
         self.assertRegex(self.url, pattern)
+
+    def test_実物のmermaidpeekが渡す引数と保存した図を受け付ける(self):
+        _, viewer, _ = self.click(self.url)
+        command = [real_mermaidpeek(), *viewer["arguments"], "--check"]
+        checked = subprocess.run(command, input=viewer["stdin"].encode(), capture_output=True)
+        self.assertEqual((checked.returncode, checked.stderr), (0, b""))
+
+    def test_PYTHONPATHに標準ライブラリと同じ名前のファイルがあっても開ける(self):
+        shadow = self.work / "shadow"
+        shadow.mkdir()
+        (shadow / "secrets.py").write_text("raise SystemExit('別の secrets')")
+        code, viewer, _ = self.click(self.url, variables={"PYTHONPATH": str(shadow)})
+        self.assertEqual((code, viewer["stdin"]), (0, BLOCK))
 
     def test_決まった形でないURLは開かず通知する(self):
         name = self.file.name

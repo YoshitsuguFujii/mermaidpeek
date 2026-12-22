@@ -28,13 +28,13 @@ def main():
 
 
 def open_clicked_diagram():
-    diagram = open_saved_diagram(os.environ.get("HERDR_PLUGIN_CLICKED_URL", ""))
+    diagram_fd = open_saved_diagram(os.environ.get("HERDR_PLUGIN_CLICKED_URL", ""))
     try:
         result = viewer.run(
-            mermaidpeek_path(), ["--transient", "--format", "markdown", "-"], stdin=diagram
+            mermaidpeek_path(), ["--transient", "--format", "markdown", "-"], stdin=diagram_fd
         )
     finally:
-        os.close(diagram)
+        os.close(diagram_fd)
     viewer.require_success(result)
 
 
