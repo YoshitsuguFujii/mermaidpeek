@@ -134,7 +134,7 @@ class IntegrationTestCase(unittest.TestCase):
         self.assertNotIn(None, matches, repr(message))
         return [match.groups() for match in matches]
 
-    def start_click(self, url, config=None, variables={}, launcher=PYTHON):
+    def start_click(self, url, config=None, variables={}, launcher=None):
         """クリックを始め、プロセスと、偽物の記録が入るディレクトリを返す。config が False なら設定を置かない。"""
         record = self.work / f"click-{uuid.uuid4()}"
         config_dir = record / "config"
@@ -143,8 +143,9 @@ class IntegrationTestCase(unittest.TestCase):
             config = json.dumps({"mermaidpeek": self.fake_mermaidpeek})
         if config is not False:
             (config_dir / "config.json").write_text(config)
+        *interpreter, script = plugin_command()
         process = self.start(
-            [*launcher, str(INTEGRATION / "open_diagram.py")],
+            [*(launcher or interpreter), str(INTEGRATION / script)],
             {
                 "RECORD_DIR": str(record),
                 "HERDR_BIN_PATH": self.fake_herdr,
@@ -180,6 +181,13 @@ class IntegrationTestCase(unittest.TestCase):
         arguments = notification["arguments"]
         self.assertEqual(arguments[:2] + arguments[3:4], ["notification", "show", "--body"])
         self.assertIn(reason, arguments[4])
+
+
+def plugin_command():
+    """herdr がクリックで動かすコマンド。"""
+    manifest = (INTEGRATION / "herdr-plugin.toml").read_text()
+    (command,) = re.findall(r"^command = (\[.*\])$", manifest, re.MULTILINE)
+    return json.loads(command)
 
 
 def read_record(directory, name):
