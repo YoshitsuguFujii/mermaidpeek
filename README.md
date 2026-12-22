@@ -69,11 +69,105 @@ Markdown として読ませたいときは `--format markdown` を付けます�
 
 既定は OS の日本語フォントです。`--font PATH`（複数可）と `--lang TAG` で変えられます（既定値は `--help`）。
 
+## Claude Code と herdr からの利用
+
+[herdr](https://herdr.dev) の中で動かしている Claude Code の返答に Mermaid の図があると、返答の後に
+`📊 図1を開く（Ctrl+クリック） graph TD` のようなリンクが図ごとに出ます。Ctrl+クリックすると、その図が一時表示で開きます。
+対象はターンの最後の返答だけで、途中の文章（ツールを実行する前の説明など）の図にはリンクが付きません。
+
+Claude Code のフックと herdr のプラグインの組み合わせで動きます（`integrations/claude-code/`、herdr 0.9.5 以降、macOS）。
+どちらも `/usr/bin/python3` で動くので、Xcode か Command Line Tools が要ります。
+
+### 設定
+
+1. mermaidpeek を `.app` にまとめ、`~/Applications` に置きます。
+
+   ```sh
+   scripts/bundle-macos.sh
+   mkdir -p ~/Applications
+   ditto target/release/mermaidpeek.app ~/Applications/mermaidpeek.app
+   ```
+
+2. フックとプラグインのスクリプトを、作業ツリーの外に置きます。作業ツリーのものを直接指すと、スクリプトの無いブランチに切り替えたときに、すべてのセッションのフックが失敗します。
+
+   ```sh
+   mkdir -p ~/.local/share/mermaidpeek
+   ditto integrations/claude-code ~/.local/share/mermaidpeek/claude-code
+   ```
+
+3. `~/.claude/settings.json` に `Stop` フックを足します。`/Users/you` は自分のホームディレクトリに変えてください。
+   末尾の `|| exit 1` は外さないでください。スクリプトが見つからないときの終了コード 2 は、`Stop` フックでは「止まらずに続ける」という指示になります。
+
+   ```json
+   {
+     "hooks": {
+       "Stop": [
+         {
+           "hooks": [
+             {
+               "type": "command",
+               "command": "/usr/bin/python3 -E '/Users/you/.local/share/mermaidpeek/claude-code/stop_hook.py' --mermaidpeek '/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek' || exit 1",
+               "timeout": 10
+             }
+           ]
+         }
+       ]
+     }
+   }
+   ```
+
+4. herdr にプラグインを登録し、設定ファイルの置き場所を調べます。
+
+   ```sh
+   herdr plugin link ~/.local/share/mermaidpeek/claude-code
+   herdr plugin config-dir mermaidpeek.claude-code
+   ```
+
+5. 表示されたディレクトリに `config.json` を作り、mermaidpeek の絶対パスを書きます。
+
+   ```json
+   { "mermaidpeek": "/Users/you/Applications/mermaidpeek.app/Contents/MacOS/mermaidpeek" }
+   ```
+
+6. 図を開けない理由を見られるように、herdr の `config.toml` で通知を有効にします（既定では無効です。すでに設定していれば不要です）。
+
+   ```toml
+   [ui.toast]
+   delivery = "herdr"
+   ```
+
+mermaidpeek を更新したときは、1 と 2 をやり直します。動作は Claude Code 2.1.355 で確かめています。
+
+リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
+
+### 保存する内容と期間
+
+図のコードブロックだけを `~/.cache/mermaidpeek/<セッション ID>/` に保存します（自分だけが読める権限で作ります）。返答のほかの文章は保存しません。
+herdr のペインで `claude -p` を動かしたときのように、リンクが画面に出ない返答の図も保存します。
+14 日を過ぎた図は、その後の保存のときに消え、リンクからも開けなくなります。同じセッションで同じ図がもう一度出ると、そこから 14 日を数え直します。
+
+### 連携を外す
+
+フックを先に外してください。スクリプトを先に消すと、すべてのセッションでフックのエラーが出ます。
+
+1. `~/.claude/settings.json` から、上の `Stop` フックを消します。
+2. `herdr plugin config-dir mermaidpeek.claude-code` で表示されるディレクトリの `config.json` を消します。
+3. `herdr plugin unlink mermaidpeek.claude-code` で、プラグインの登録を外します。
+4. スクリプトと保存した図を消します: `rm -r ~/.local/share/mermaidpeek/claude-code ~/.cache/mermaidpeek`
+5. mermaidpeek をほかで使っていなければ `~/Applications/mermaidpeek.app` を消し、この連携のために通知を有効にしたなら `[ui.toast]` の設定も戻します。
+
 ## ビルド
 
 ```sh
 cargo build --release
 ./target/release/mermaidpeek --help
+```
+
+テストは次のとおりです。連携のテスト（`integrations/`）は、ビルドした mermaidpeek を使います。
+
+```sh
+cargo test
+/usr/bin/python3 -m unittest discover -s integrations/claude-code/tests
 ```
 
 ### macOS のアプリとして入れる
