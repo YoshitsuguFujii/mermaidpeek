@@ -1,0 +1,74 @@
+name: release
+
+# タグを push すると、GitHub Releases に下書きを作る。公開は、中身を確かめた人が Releases の画面で行う。
+# PR では、同じ手順でビルドと配置だけを試す。
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/**
+      - integrations/**
+      - src/**
+      - Cargo.toml
+      - Cargo.lock
+      - assets/**
+      - LICENSE
+      - THIRD_PARTY_LICENSES.md
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo test --locked
+      - run: /usr/bin/python3 -m unittest discover -s scripts/tests
+      - run: scripts/package-release.sh
+      - name: Install from the zip into an empty home
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          mkdir "$HOME"
+          scripts/install.sh target/release/mermaidpeek-macos-arm64.zip
+          app="$HOME/Applications/mermaidpeek.app"
+          codesign --verify --strict "$app"
+          printf 'graph TD\nA[開始] --> B[終了]\n' | "$app/Contents/MacOS/mermaidpeek" --check
+      - name: Collect the release files
+        run: |
+          mkdir dist
+          cp target/release/mermaidpeek-macos-arm64.zip* scripts/install.sh dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - run: gh release create "$GITHUB_REF_NAME" mermaidpeek-macos-arm64.zip mermaidpeek-macos-arm64.zip.sha256 install.sh --draft --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
