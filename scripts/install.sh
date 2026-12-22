@@ -29,6 +29,8 @@ main() {
 
     prepare "$work/mermaidpeek/mermaidpeek.app" "$app"
     prepare "$work/mermaidpeek/claude-code" "$integration"
+    recover "$app"
+    recover "$integration"
     swapping=1
     swap "$app"
     swap "$integration"
@@ -62,8 +64,15 @@ prepare() {
     ditto "$1" "$2.new"
 }
 
-swap() {
+# 前の実行が残した .old を片付ける。本体が無ければ、それが唯一の前の版なので戻す。
+recover() {
+    if [ -e "$1.old" ] && [ ! -e "$1" ]; then
+        mv "$1.old" "$1"
+    fi
     rm -rf "$1.old"
+}
+
+swap() {
     if [ -e "$1" ]; then
         mv "$1" "$1.old"
     fi
@@ -72,10 +81,14 @@ swap() {
 
 # 入れ替えの途中で終わったときは、両方を前の版に戻す。
 clean_up() {
+    # 戻している間に Ctrl+C を重ねて押されても、1 つの失敗があっても、最後まで進める。
+    trap '' INT TERM HUP
+    set +e
     local target
     for target in "$app" "$integration"; do
         if [ -n "$swapping" ] && [ -e "$target.old" ]; then
-            rm -rf "$target"
+            rm -rf "$target.new"
+            [ ! -e "$target" ] || mv "$target" "$target.new"
             mv "$target.old" "$target"
         fi
         rm -rf "$target.new"
@@ -94,9 +107,14 @@ set_up_herdr() {
         echo "herdr にプラグインを登録できませんでした。herdr を起動してから、もう一度実行してください。"
         return
     fi
+    local json
+    if ! json="$(/usr/bin/python3 -I -c 'import json, sys; print(json.dumps({"mermaidpeek": sys.argv[1]}))' \
+        "$app/Contents/MacOS/mermaidpeek")"; then
+        echo "/usr/bin/python3 が動きません。xcode-select --install を実行してから、もう一度実行してください。"
+        return
+    fi
     mkdir -p "$config"
-    /usr/bin/python3 -I -c 'import json, sys; print(json.dumps({"mermaidpeek": sys.argv[1]}))' \
-        "$app/Contents/MacOS/mermaidpeek" >"$config/config.json"
+    printf '%s\n' "$json" >"$config/config.json"
     echo "herdr にプラグインを登録しました。"
 }
 
@@ -106,8 +124,8 @@ import json, sys
 
 try:
     stop = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"]["Stop"]
-    commands = [hook.get("command", "") for entry in stop for hook in entry["hooks"]]
-except (ValueError, KeyError, TypeError, AttributeError):
+    commands = [str(hook.get("command")) for entry in stop for hook in entry["hooks"]]
+except (OSError, ValueError, KeyError, TypeError, AttributeError):
     commands = []
 sys.exit(not any("mermaidpeek/claude-code/stop_hook.py" in command for command in commands))
 PYTHON

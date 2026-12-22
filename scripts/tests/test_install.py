@@ -147,10 +147,34 @@ exec "$(PATH=/usr/bin:/bin command -v {command})" "$@\"""",
         fake.unlink()
         self.assertEqual(self.installed_version(), "2.0.0")
         self.assertEqual((self.integration / "stop_hook.py").read_text(), "2.0.0")
-        # 残った前の版は、次の実行が途中で失敗しても使われない。
-        (self.dist / f"{ZIP}.sha256").write_text(f"{'0' * 64}  {ZIP}\n")
+
+    def fail_move_to(self, destination):
+        """mv の移動先が destination に合うときだけ失敗させる。"""
+        self.executable(
+            self.work / "bin/mv",
+            f'case "$2" in {destination}) exit 1 ;; esac\nexec /bin/mv "$@"',
+        )
+
+    def test_前の実行で残った版があっても次の失敗でそこへは戻さない(self):
+        self.install()
+        leftover = self.integration.parent / "claude-code.old"
+        leftover.mkdir()
+        (leftover / "stop_hook.py").write_text("0.9.0")
+        self.release("2.0.0")
+        self.fail_move_to("*.app.old")
         self.assertNotEqual(self.install().returncode, 0)
-        self.assertEqual(self.installed_version(), "2.0.0")
+        self.assertEqual(self.installed_version(), "1.0.0")
+        self.assertEqual((self.integration / "stop_hook.py").read_text(), "1.0.0")
+
+    def test_入れ替えの途中で強制終了した後の実行が失敗しても前の版が残る(self):
+        self.install()
+        app = self.home / "Applications/mermaidpeek.app"
+        app.rename(f"{app}.old")
+        self.release("2.0.0")
+        self.fail_move_to("*/claude-code.old")
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.installed_version(), "1.0.0")
+        self.assertEqual((self.integration / "stop_hook.py").read_text(), "1.0.0")
 
     def test_版を埋め込んだスクリプトはzipも照合用のファイルもその版から取る(self):
         self.stamp("release=download/v1.0.0")
@@ -159,11 +183,20 @@ exec "$(PATH=/usr/bin:/bin command -v {command})" "$@\"""",
         urls = (self.home / "urls").read_text().split()
         self.assertEqual(urls, [f"{base}/{ZIP}", f"{base}/{ZIP}.sha256"])
 
-    def test_フックでない所に名前が出るだけなら足すフックを表示する(self):
+    def test_Stopのフック以外に名前が出るだけなら足すフックを表示する(self):
+        name = "mermaidpeek/claude-code/stop_hook.py"
+        cases = {
+            "権限": {"permissions": {"allow": [f"Read({name})"]}},
+            "ほかのイベント": {"hooks": {"PreToolUse": [{"hooks": [{"command": name}]}]}},
+            "文字列でないコマンド": {"hooks": {"Stop": [{"hooks": [{"command": None}]}]}},
+        }
         (self.home / ".claude").mkdir()
-        settings = {"permissions": {"allow": ["Read(mermaidpeek/claude-code/stop_hook.py)"]}}
-        (self.home / ".claude/settings.json").write_text(json.dumps(settings))
-        self.assertIn('"command"', self.install().stdout)
+        for case, settings in cases.items():
+            with self.subTest(case):
+                (self.home / ".claude/settings.json").write_text(json.dumps(settings))
+                result = self.install()
+                self.assertIn('"command"', result.stdout)
+                self.assertNotIn("Traceback", result.stdout)
 
     def test_ホームの名前に引用符があってもherdrの設定はJSONとして読める(self):
         self.home = self.work / 'ho"me\\'
