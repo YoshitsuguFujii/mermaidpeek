@@ -6,7 +6,7 @@
 #    THIRD_PARTY_LICENSES/ があればその条文を後ろに付け足す
 #    （merman のクレートが Mermaid、d3 などから翻訳・複製したコードの表示）。
 #
-# 依存を変えたら実行し直してコミットする（手順は README の「ライセンス」）。
+# 依存を変えたら実行し直してコミットする（手順は README_jp.md の「ライセンス」）。
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
