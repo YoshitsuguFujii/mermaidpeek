@@ -1,4 +1,9 @@
 # cargo-about の設定。配布するバイナリ（macOS 向け）に入る依存だけを対象にする。
+#
+# - コピーレフトのライセンス（GPL・LGPL・AGPL・EPL）は足さない。merman の ELK レイアウト
+#   （layout-elk / layout-mermaid-legacy）は EPL-2.0 なので、有効にしない
+# - MPL-2.0 のクレートは改変せずに使う。改変すると、そのファイルのソースを MPL-2.0 で公開する必要がある
+# - フォントは同梱しない（merman の bundled-fonts も有効にしない）。同梱するなら、再配布できるものを選び、条文も入れる
 accepted = [
     "MIT",
     "Apache-2.0",

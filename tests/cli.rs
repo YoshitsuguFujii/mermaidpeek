@@ -45,7 +45,7 @@ fn list_without_diagrams_exits_two() {
 #[test]
 fn markdown_without_code_blocks_needs_the_format_option() {
     let doc = "# 設計書\n\n説明文です\n";
-    // コードブロックが無いと、自動判定では全体を Mermaid として扱う（README に書いた制約）。
+    // コードブロックが無いと、自動判定では全体を Mermaid として扱う。
     let (code, out, _) = run(&["--list", "-"], doc);
     assert_eq!(code, 0);
     assert_eq!(out, "1\t1-3\t# 設計書\n");
