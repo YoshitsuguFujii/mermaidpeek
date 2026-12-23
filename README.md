@@ -1,199 +1,121 @@
 # mermaidpeek
 
-Mermaid の図を、ターミナルからすぐ開ける macOS 向けのビューアーです。
-図の描画は [merman](https://github.com/Latias94/merman)（Rust 製の Mermaid 実装）をライブラリとして組み込んでいるので、
-ブラウザー、Node.js、外部の描画コマンド、ネットワーク接続、常駐プロセスは使いません。
+[日本語はこちら](README_jp.md)
 
-## 使い方
+`mermaidpeek` is a macOS viewer that opens Mermaid diagrams straight from the terminal.
+It is built to be used from AI tools such as Claude Code, so you can look at a diagram as soon as it appears in a reply.
+
+It renders with [merman](https://github.com/Latias94/merman), a Mermaid implementation in Rust. It needs no browser and no network connection.
+
+## Install
+
+On a Mac with Apple silicon, run the following command. Run it again to update.
 
 ```sh
-mermaidpeek diagram.mmd                 # 通常表示
-mermaidpeek --transient diagram.mmd     # 一時表示
-mermaidpeek notes.md:42                 # notes.md の 42 行目を含む ```mermaid ブロック
-mermaidpeek --index 2 notes.md          # notes.md の 2 番目の図
-mermaidpeek --list notes.md             # 図の一覧（書式は --help）
-pbpaste | mermaidpeek --transient       # 標準入力（Mermaid か、コードブロックのある Markdown）
-mermaidpeek --check notes.md:42         # ウィンドウを開かずに描けるか確かめる
+curl -fsSL https://github.com/YoshitsuguFujii/mermaidpeek/releases/latest/download/install.sh | bash
 ```
 
-### 表示モード
+It installs `~/Applications/mermaidpeek.app` and the scripts for the [Claude Code and herdr integration](#use-with-claude-code-and-herdr).
 
-| | 通常表示（既定） | 一時表示（`--transient`） |
-| --- | --- | --- |
-| ウィンドウ | タイトルバー付きの普通のウィンドウ。Dock とアプリ切り替えに出る | タイトルバーの目立たない最前面のウィンドウ。Dock とアプリ切り替えに出ない |
-| 閉じ方 | 閉じるボタン、Cmd+W / Ctrl+W、Cmd+Q / Ctrl+Q | ESC、ウィンドウの外のクリック、Cmd+W / Ctrl+W、Cmd+Q / Ctrl+Q（閉じるボタンは無い） |
-| 図の大きさ | ウィンドウに合わせて拡大・縮小する | 図に合わせた大きさで開く（画面より大きい図は縮小） |
-| 閉じた後 | そのまま | ESC などで閉じたときは、起動前に前面にあったアプリ（ターミナルなど）に戻る |
+To run it as the `mermaidpeek` command, add this line to `~/.zshrc`:
 
-どちらのモードでも、コマンドはウィンドウを閉じるまで戻りません。
+```sh
+export PATH="$HOME/Applications/mermaidpeek.app/Contents/MacOS:$PATH"
+```
 
-### 拡大・縮小と表示範囲の移動
+On an Intel Mac, build and install from a checkout of this repository. You need Rust.
 
-どちらのモードでも使えます。
+```sh
+scripts/package-release.sh
+scripts/install.sh "target/release/mermaidpeek-macos-$(uname -m).zip"
+```
 
-| 操作 | 機能 |
+The app is not notarized by Apple, so macOS may block it depending on your settings.
+
+## Use
+
+```sh
+mermaidpeek diagram.mmd                 # open in a normal window
+mermaidpeek --transient diagram.mmd     # open a popup; press ESC or click outside to close it
+mermaidpeek notes.md:42                 # the diagram that contains line 42 of notes.md
+mermaidpeek --index 2 notes.md          # the second diagram in notes.md
+mermaidpeek --list notes.md             # list the diagrams
+pbpaste | mermaidpeek                   # standard input
+mermaidpeek --check notes.md:42         # check that it renders, without opening a window
+```
+
+The command does not return until you close the window. For the other options, run `mermaidpeek --help` (the help text is in Japanese).
+
+| Input | Action |
 | --- | --- |
-| Cmd + +（Cmd + =、JIS 配列では Cmd + ; でも可） | 拡大 |
-| Cmd + - | 縮小 |
-| Cmd + 0 | ウィンドウに合わせる（一時表示では等倍より大きくしない） |
-| ドラッグ、スクロール | 表示範囲の移動（図がウィンドウより大きいとき） |
-| トラックパッドのピンチ | ポインターの位置を中心に拡大・縮小 |
+| Cmd + + / Cmd + - / pinch | Zoom in and out |
+| Cmd + 0 | Fit to the window |
+| Drag, scroll | Pan |
+| Cmd + W | Close |
 
-Ctrl でも Cmd と同じように操作できます。拡大するとその倍率で描き直しますが、描く画像の大きさに上限があるので、大きな図を大きく拡大すると粗くなります。
+You can use Ctrl instead of Cmd.
 
-### 表示する図の指定
-
-複数の AI セッションを並行して使っても取り違えないよう、「最後に描いた図」のような
-共有の状態は持ちません。表示する図は呼び出しごとに、ファイル、`FILE:LINE`、`--line`、`--index`、
-標準入力のどれかで指定します（詳しくは `--help`）。`FILE:LINE` には、ターミナルや AI の出力に出る
-「ファイル:行」をそのまま渡せます。
-
-Markdown に図が複数あるのに指定が無いときは、表示せずに一覧を出して終了します。
-引用（`>`）の中や、リストの中で 4 文字以上字下げした ```` ```mermaid ```` ブロックは見つけません。
-HTML コメント（`<!--` 〜 `-->`）の中のブロックは、図として扱いません。CommonMark と同じく、コメントは
-`-->` を含む最初の行で終わるので、矢印 `-->` のある図をコメントにすると、その行より後はコメントになりません。
-
-標準入力など拡張子の無い入力は、コードブロックが 1 つも無ければ全体を Mermaid として扱います。
-図の無い Markdown をそのまま渡すと、図が無いとは判定されず、描画のエラー（終了コード 1）になります。
-Markdown として読ませたいときは `--format markdown` を付けます。
-
-### 終了コード
-
-| コード | 意味 |
+| Exit code | Meaning |
 | --- | --- |
-| 0 | 表示して閉じた、または `--check` / `--list` が成功した |
-| 1 | 入力を読めない、描けない（ファイルが無い、構文エラー、`--check` でフォントに無い文字があった など） |
-| 2 | 使い方の誤り（引数の組み合わせ、入力が無い）、図が見つからない、どの図か決まらない |
+| 0 | Success |
+| 1 | The input cannot be read, or the diagram cannot be rendered |
+| 2 | Invalid arguments, no diagram found, or more than one diagram and none selected |
 
-### フォント
+## Use with Claude Code and herdr
 
-既定は OS の日本語フォントです。`--font PATH`（複数可）と `--lang TAG` で変えられます（既定値は `--help`）。
+You can open diagrams directly from the replies of Claude Code running inside [herdr](https://herdr.dev).
 
-## Claude Code と herdr からの利用
+1. When a reply contains a Mermaid diagram, a Claude Code `Stop` hook prints a link such as `📊 図1を開く（Ctrl+クリック） graph TD` ("Open diagram 1 (Ctrl+click)").
+2. When you Ctrl+click the link, a herdr plugin opens the diagram as a popup.
 
-[herdr](https://herdr.dev) の中で動かしている Claude Code の返答に Mermaid の図があると、返答の後に
-`📊 図1を開く（Ctrl+クリック） graph TD` のようなリンクが図ごとに出ます。Ctrl+クリックすると、その図が一時表示で開きます。
-対象はターンの最後の返答だけで、途中の文章（ツールを実行する前の説明など）の図にはリンクが付きません。
+Only diagrams in the last reply of a turn get a link.
 
-Claude Code のフックと herdr のプラグインの組み合わせで動きます（`integrations/claude-code/`、herdr 0.9.5 以降、macOS）。
-どちらも `/usr/bin/python3` で動くので、Xcode か Command Line Tools が要ります。
+### Set up
 
-### 設定
+You need herdr 0.9.5 or later, and Xcode or the Command Line Tools.
 
-1. Apple シリコンの Mac では、次の 1 行でビルド済みのアプリと連携のスクリプトを置き、herdr にプラグインを登録します。
-
-   ```sh
-   curl -fsSL https://github.com/YoshitsuguFujii/mermaidpeek/releases/latest/download/install.sh | bash
-   ```
-
-   Intel の Mac や、自分でビルドしたものを置くときは、リポジトリで次を実行します。
-
-   ```sh
-   scripts/package-release.sh
-   scripts/install.sh "target/release/mermaidpeek-macos-$(uname -m).zip"
-   ```
-
-   アプリは Apple の公証を受けていないので、macOS の設定によっては起動を止められることがあります。
-
-2. 最後に表示される内容を、`~/.claude/settings.json` に足します。
-   末尾の `|| exit 1` は外さないでください。スクリプトが見つからないときの終了コード 2 は、`Stop` フックでは「止まらずに続ける」という指示になります。
-
-3. 図を開けない理由を見られるように、herdr の `config.toml` で通知を有効にします（既定では無効です。すでに設定していれば不要です）。
+1. With herdr running, run the [install](#install) command. It also registers the herdr plugin.
+2. Add the hook settings that the installer prints at the end to `~/.claude/settings.json`. Keep the trailing `|| exit 1`. Without it, Claude Code cannot stop when the script is missing.
+3. To see a notification when a diagram cannot be opened, add this to herdr's `config.toml`:
 
    ```toml
    [ui.toast]
    delivery = "herdr"
    ```
 
-新しい版にするときは、1 をもう一度実行します。動作は Claude Code 2.1.355 で確かめています。
+Diagrams are saved in `~/.cache/mermaidpeek/`. Diagrams older than 14 days are deleted the next time a diagram is saved.
 
-リンクを作れないときは Claude Code の画面に、図を開けないときは herdr の通知に理由が出ます。
+### Remove the integration
 
-### 保存する内容と期間
+1. Remove the `Stop` hook from `~/.claude/settings.json`. If you delete the scripts first, the hook fails in every session.
+2. Run the following commands:
 
-図のコードブロックだけを `~/.cache/mermaidpeek/<セッション ID>/` に保存します（自分だけが読める権限で作ります）。返答のほかの文章は保存しません。
-herdr のペインで `claude -p` を動かしたときのように、リンクが画面に出ない返答の図も保存します。
-14 日を過ぎた図は、その後の保存のときに消え、リンクからも開けなくなります。同じセッションで同じ図がもう一度出ると、そこから 14 日を数え直します。
+   ```sh
+   rm -r "$(herdr plugin config-dir mermaidpeek.claude-code)"
+   herdr plugin unlink mermaidpeek.claude-code
+   rm -r ~/.local/share/mermaidpeek ~/.cache/mermaidpeek
+   ```
 
-### 連携を外す
-
-フックを先に外してください。スクリプトを先に消すと、すべてのセッションでフックのエラーが出ます。
-
-1. `~/.claude/settings.json` から、上の `Stop` フックを消します。
-2. `herdr plugin config-dir mermaidpeek.claude-code` で表示されるディレクトリの `config.json` を消します。
-3. `herdr plugin unlink mermaidpeek.claude-code` で、プラグインの登録を外します。
-4. スクリプトと保存した図を消します: `rm -r ~/.local/share/mermaidpeek/claude-code ~/.cache/mermaidpeek`
-5. mermaidpeek をほかで使っていなければ `~/Applications/mermaidpeek.app` を消し、この連携のために通知を有効にしたなら `[ui.toast]` の設定も戻します。
-
-## ビルド
+## Develop
 
 ```sh
 cargo build --release
-./target/release/mermaidpeek --help
-```
-
-テストは次のとおりです。連携のテスト（`integrations/`）は、ビルドした mermaidpeek を使います。
-
-```sh
 cargo test
-/usr/bin/python3 -m unittest discover -s integrations/claude-code/tests
+/usr/bin/python3 -m unittest discover -s integrations/claude-code/tests   # uses the built mermaidpeek
 /usr/bin/python3 -m unittest discover -s scripts/tests
 ```
 
-### 新しい版を配る
+To release a new version, update the version in `Cargo.toml`, commit it, and push a tag for the same version (such as `v0.1.0`).
+GitHub Actions creates a draft release. Check its contents, then publish it.
 
-`Cargo.toml` の版を上げてコミットし、同じ版のタグを push すると、GitHub Actions が Releases に下書きを作ります。
-中身を確かめて公開すると、「設定」の 1 行で入るようになります。
+## License
 
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
+mermaidpeek is released under the [MIT License](LICENSE). The licenses of its dependencies are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
-### macOS のアプリとして入れる
-
-AeroSpace などからアプリとして指定するには、`.app` にまとめてバンドル ID を持たせます（使い方は `scripts/bundle-macos.sh` の先頭）。
-
-```sh
-scripts/bundle-macos.sh --install ~/bin
-```
-
-アイコンを作り直すときは `scripts/make-icon.py` を使います。
-
-AeroSpace で通常表示のウィンドウを浮かせる設定の例:
-
-```toml
-# 素の実行ファイルのとき（アプリ名で判定）
-[[on-window-detected]]
-if.app-name-regex-substring = 'mermaidpeek'
-run = 'layout floating'
-
-# .app にしたとき（バンドル ID で判定）
-[[on-window-detected]]
-if.app-id = 'com.yoshitsugufujii.mermaidpeek'
-run = 'layout floating'
-```
-
-## ライセンス
-
-mermaidpeek は MIT ライセンスです（[LICENSE](LICENSE)）。
-
-### 依存ライブラリのライセンス表示（バイナリを配布するとき）
-
-配布するバイナリには、依存クレートのライセンス表示 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) を同梱します。
-`scripts/third-party-licenses.sh` で作り、依存を変えたら作り直してコミットします。
-
-生成には cargo-about と python3 を使います。スクリプトはネットワークを使わないので、先に `cargo fetch` かビルドで依存を取ってきておきます。
+After you change the dependencies, regenerate that list and commit it:
 
 ```sh
 cargo install cargo-about --locked --features cli
-./scripts/third-party-licenses.sh
+cargo fetch
+scripts/third-party-licenses.sh
 ```
-
-配布するときの方針:
-
-- バイナリを単体やアーカイブで配るときは、`LICENSE` と `THIRD_PARTY_LICENSES.md` を一緒に入れる（`scripts/bundle-macos.sh` で作る `.app` には入っている）
-- `about.toml` の許可リストにコピーレフトのライセンス（GPL・LGPL・AGPL・EPL）は入れない。許可リストに無いライセンスの依存が入ると、生成が失敗して気づける
-- MPL-2.0 のクレートは改変せずに使う。改変する場合は、そのファイルのソースを MPL-2.0 で公開する必要がある
-- merman の EPL-2.0 の ELK レイアウト（`layout-elk` / `layout-mermaid-legacy`）は有効にしない
-- フォントは同梱しない。ヒラギノなどは実行時に利用者の Mac にあるものを読むだけなので、再配布にあたらない。merman の `bundled-fonts` は有効にしない。将来フォントを同梱する場合は、Noto Sans JP（SIL OFL 1.1）のように再配布できるものを選び、その条文も同梱する
