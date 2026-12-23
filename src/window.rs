@@ -9,14 +9,14 @@ use std::rc::Rc;
 use anyhow::{Result, anyhow};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::blit;
 use crate::render::Raster;
-use crate::view::{self, View};
+use crate::view::{self, Scroll, ScrollAction, View};
 
 /// 表示モード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +137,7 @@ pub fn run(raster: Raster, rerender: Rerender, options: ViewOptions) -> Result<(
         options,
         modifiers: ModifiersState::empty(),
         pointer: Pointer::default(),
+        scroll: Scroll::default(),
         state: None,
         error: None,
     };
@@ -256,6 +257,7 @@ struct App {
     modifiers: ModifiersState,
     view: View,
     pointer: Pointer,
+    scroll: Scroll,
     state: Option<WindowState>,
     error: Option<anyhow::Error>,
 }
@@ -449,16 +451,23 @@ impl ApplicationHandler for App {
                     self.update_view(|v, n, w| v.pan(dx, dy, n, w));
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
                 let scale = self.state.as_ref().map_or(1.0, |s| s.window.scale_factor());
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (
-                        View::line_scroll_pixels(x as f64, scale),
-                        View::line_scroll_pixels(y as f64, scale),
-                    ),
-                    MouseScrollDelta::PixelDelta(p) => (p.x, p.y),
+                #[cfg(target_os = "macos")]
+                let is_momentum = crate::macos::is_handling_momentum_scroll();
+                #[cfg(not(target_os = "macos"))]
+                let is_momentum = false;
+                let Some(action) =
+                    self.scroll
+                        .action(delta, phase, is_momentum, self.modifiers, scale)
+                else {
+                    return;
                 };
-                self.update_view(|v, n, w| v.pan(dx, dy, n, w));
+                let anchor = self.pointer.cursor();
+                self.update_view(|v, n, w| match action {
+                    ScrollAction::Pan(dx, dy) => v.pan(dx, dy, n, w),
+                    ScrollAction::Zoom(factor) => v.zoom_by(factor, anchor, n, w),
+                });
             }
             WindowEvent::PinchGesture { delta, .. } => {
                 let anchor = self.pointer.cursor();

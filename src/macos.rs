@@ -3,7 +3,8 @@
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSImage, NSRunningApplication, NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSEventPhase, NSImage, NSRunningApplication,
+    NSWorkspace,
 };
 use objc2_foundation::NSData;
 
@@ -24,6 +25,16 @@ pub fn set_app_icon() {
     let app = NSApplication::sharedApplication(mtm);
     // SAFETY: メインスレッドで、有効な NSImage を渡している。
     unsafe { app.setApplicationIconImage(Some(&image)) };
+}
+
+/// winit は慣性の開始と終了を、指の開始と終了と同じ値で伝えるので、元のイベントを見る。
+pub fn is_handling_momentum_scroll() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    NSApplication::sharedApplication(mtm)
+        .currentEvent()
+        .is_some_and(|event| event.momentumPhase() != NSEventPhase::None)
 }
 
 /// 起動時に前面にあったアプリ（呼び出し元のターミナルなど）。

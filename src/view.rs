@@ -4,15 +4,15 @@
 //! 何も操作していないあいだはウィンドウに合わせ（フィット）、操作すると倍率を固定する。
 //! 表示範囲は、画像の中心がウィンドウの中心からどれだけずれているか（物理画素）で持つ。
 
+use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::{Key, ModifiersState};
 
-/// 1 回のキー操作で変える倍率。
+/// 1 回のキー操作や、スクロールの 1 行で変える倍率。
 pub const ZOOM_STEP: f64 = 1.25;
 /// 操作で変えられる倍率の下限と上限（図の等倍に対する比）。
 /// ウィンドウに合わせた倍率や今の倍率がこの外にあるときは、範囲をそこまで広げる。
 pub const MIN_ZOOM: f64 = 0.1;
 pub const MAX_ZOOM: f64 = 8.0;
-/// マウスホイールの 1 行あたりの移動量（ポイント）。
 const LINE_SCROLL_POINTS: f64 = 40.0;
 
 /// 表示の操作。
@@ -43,6 +43,61 @@ pub fn command_for_key(key: &Key, modifiers: ModifiersState) -> Option<ViewComma
             _ => None,
         },
         _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrollAction {
+    /// 表示範囲を動かす量（物理画素）。
+    Pan(f64, f64),
+    /// 今の倍率に掛ける値。
+    Zoom(f64),
+}
+
+/// トラックパッドでは、指を動かし始めたときの Cmd で移動か拡大・縮小かを決め、指を離すまで変えない。
+/// 指を離した後の慣性では、移動だけを続ける。拡大・縮小も続けると、Cmd + 0 で合わせた直後に倍率が変わってしまう。
+#[derive(Debug, Default)]
+pub struct Scroll {
+    zooms: bool,
+    /// 開始と終了の届かないマウスホイールでは false のまま。
+    fingers_down: bool,
+}
+
+impl Scroll {
+    /// Ctrl + スクロールは macOS の画面全体の拡大に割り当てられることがあるので、キー操作と違って Ctrl では拡大・縮小しない。
+    pub fn action(
+        &mut self,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
+        is_momentum: bool,
+        modifiers: ModifiersState,
+        window_scale: f64,
+    ) -> Option<ScrollAction> {
+        if is_momentum {
+            if self.zooms {
+                return None;
+            }
+        } else {
+            if phase == TouchPhase::Started || !self.fingers_down {
+                self.zooms = modifiers.super_key();
+            }
+            match phase {
+                TouchPhase::Started => self.fingers_down = true,
+                TouchPhase::Ended | TouchPhase::Cancelled => self.fingers_down = false,
+                TouchPhase::Moved => {}
+            }
+        }
+
+        let line_pixels = LINE_SCROLL_POINTS * window_scale;
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (x as f64 * line_pixels, y as f64 * line_pixels),
+            MouseScrollDelta::PixelDelta(p) => (p.x, p.y),
+        };
+        Some(if self.zooms {
+            ScrollAction::Zoom(ZOOM_STEP.powf(dy / line_pixels))
+        } else {
+            ScrollAction::Pan(dx, dy)
+        })
     }
 }
 
@@ -99,9 +154,10 @@ impl View {
         self.zoom_to(next, None, natural, window);
     }
 
-    /// ピンチで倍率を `factor` 倍にする。`anchor`（ウィンドウ内の物理画素）に見えている点を保つ。
+    /// `anchor`（ウィンドウ内の物理画素）に見えている点を保つ。
     /// `anchor` が None ならウィンドウの中心を使う。
     /// 図の端がウィンドウの内側に入るときは、端に寄せる分だけ動く。
+    /// `factor` が 1 なら何もせず、ウィンドウに合わせた状態も保つ。
     pub fn zoom_by(
         &mut self,
         factor: f64,
@@ -109,6 +165,9 @@ impl View {
         natural: (f64, f64),
         window: (f64, f64),
     ) {
+        if factor == 1.0 {
+            return;
+        }
         let current = self.zoom(natural, window);
         self.zoom_to(current * factor, anchor, natural, window);
     }
@@ -121,7 +180,7 @@ impl View {
         natural: (f64, f64),
         window: (f64, f64),
     ) {
-        // 大きさ 0 のウィンドウや、ピンチの壊れた値（NaN や 0 以下）では、状態を壊さないよう何もしない。
+        // 大きさ 0 のウィンドウや、壊れた倍率では、状態を壊さないよう何もしない。
         let sizes = [natural.0, natural.1, window.0, window.1];
         if !(zoom.is_finite() && zoom > 0.0 && sizes.iter().all(|v| v.is_finite() && *v > 0.0)) {
             return;
@@ -153,11 +212,6 @@ impl View {
     pub fn pan(&mut self, dx: f64, dy: f64, natural: (f64, f64), window: (f64, f64)) {
         self.offset = (self.offset.0 + dx, self.offset.1 + dy);
         self.clamp_offset(natural, window);
-    }
-
-    /// マウスホイールの行数での移動を、物理画素の移動量に換算する。
-    pub fn line_scroll_pixels(lines: f64, window_scale: f64) -> f64 {
-        lines * LINE_SCROLL_POINTS * window_scale
     }
 
     /// 画像がウィンドウより大きい向きだけ動かせ、端より内側へは動かさない。
@@ -257,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn pinch_keeps_the_point_under_the_anchor() {
+    fn zoom_by_keeps_the_point_under_the_anchor() {
         let mut v = View::new(true);
         v.zoom_by(2.0, None, NATURAL, WINDOW); // 800x400
         let anchor = (300.0, 250.0);
@@ -311,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn broken_pinch_or_empty_window_keeps_the_view() {
+    fn broken_factor_or_empty_window_keeps_the_view() {
         let mut v = View::new(true);
         v.apply(ViewCommand::ZoomIn, NATURAL, WINDOW);
         let before = (v.zoom(NATURAL, WINDOW), v.offset);
@@ -401,8 +455,209 @@ mod tests {
         assert_eq!(r.x + r.width, wide.0, "right edge stays at the window edge");
     }
 
+    const HIGH_DPI_WINDOW_SCALE: f64 = 2.0;
+
+    fn lines(x: f32, y: f32) -> MouseScrollDelta {
+        MouseScrollDelta::LineDelta(x, y)
+    }
+
+    fn pixels(x: f64, y: f64) -> MouseScrollDelta {
+        MouseScrollDelta::PixelDelta((x, y).into())
+    }
+
+    const OTHER_THAN_CMD: [ModifiersState; 4] = [
+        ModifiersState::empty(),
+        ModifiersState::CONTROL,
+        ModifiersState::SHIFT,
+        ModifiersState::ALT,
+    ];
+
+    fn wheel(
+        scroll: &mut Scroll,
+        delta: MouseScrollDelta,
+        modifiers: ModifiersState,
+    ) -> Option<ScrollAction> {
+        scroll.action(
+            delta,
+            TouchPhase::Moved,
+            false,
+            modifiers,
+            HIGH_DPI_WINDOW_SCALE,
+        )
+    }
+
+    fn cmd_scroll_factor(delta: MouseScrollDelta) -> f64 {
+        match wheel(&mut Scroll::default(), delta, ModifiersState::SUPER) {
+            Some(ScrollAction::Zoom(factor)) => factor,
+            action => panic!("{delta:?} did not zoom: {action:?}"),
+        }
+    }
+
     #[test]
-    fn line_scroll_uses_points() {
-        assert_eq!(View::line_scroll_pixels(1.0, 2.0), 80.0);
+    fn scroll_without_cmd_pans() {
+        for modifiers in OTHER_THAN_CMD {
+            assert_eq!(
+                wheel(&mut Scroll::default(), lines(1.0, -2.0), modifiers),
+                Some(ScrollAction::Pan(80.0, -160.0)),
+                "{modifiers:?}"
+            );
+            assert_eq!(
+                wheel(&mut Scroll::default(), pixels(30.0, -12.0), modifiers),
+                Some(ScrollAction::Pan(30.0, -12.0)),
+                "{modifiers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cmd_scroll_zooms_even_with_other_modifiers() {
+        for others in OTHER_THAN_CMD {
+            assert_eq!(
+                wheel(
+                    &mut Scroll::default(),
+                    lines(0.0, 1.0),
+                    ModifiersState::SUPER | others
+                ),
+                Some(ScrollAction::Zoom(ZOOM_STEP)),
+                "{others:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cmd_scroll_zooms_in_for_positive_and_out_for_negative_vertical_movement() {
+        for (delta, expected) in [
+            (lines(0.0, 1.0), ZOOM_STEP),
+            (lines(0.0, 2.0), ZOOM_STEP * ZOOM_STEP),
+            (lines(0.0, -1.0), 1.0 / ZOOM_STEP),
+            (lines(5.0, 1.0), ZOOM_STEP),
+            (pixels(0.0, 80.0), ZOOM_STEP),
+            (pixels(0.0, -80.0), 1.0 / ZOOM_STEP),
+            (pixels(300.0, 80.0), ZOOM_STEP),
+        ] {
+            let factor = cmd_scroll_factor(delta);
+            assert!((factor - expected).abs() < 1e-9, "{delta:?}: {factor}");
+        }
+    }
+
+    #[test]
+    fn fine_cmd_scrolls_add_up_to_the_same_zoom_as_one_line() {
+        let mut v = View::new(true);
+        let fit = v.zoom(NATURAL, WINDOW);
+        for _ in 0..80 {
+            v.zoom_by(cmd_scroll_factor(pixels(0.0, 1.0)), None, NATURAL, WINDOW);
+        }
+        let zoom = v.zoom(NATURAL, WINDOW);
+        assert!((zoom - fit * ZOOM_STEP).abs() < 1e-9, "{zoom}");
+    }
+
+    #[test]
+    fn cmd_scroll_without_vertical_movement_keeps_fitting_the_window() {
+        let mut v = View::new(true);
+        for delta in [pixels(0.0, 0.0), pixels(30.0, 0.0), lines(1.0, 0.0)] {
+            v.zoom_by(
+                cmd_scroll_factor(delta),
+                Some((10.0, 10.0)),
+                NATURAL,
+                WINDOW,
+            );
+            assert_eq!(v.zoom(NATURAL, (800.0, 800.0)), 4.0, "{delta:?}");
+        }
+    }
+
+    const NO_MODIFIER: ModifiersState = ModifiersState::empty();
+    const CMD: ModifiersState = ModifiersState::SUPER;
+    const SWIPE_PAN: Option<ScrollAction> = Some(ScrollAction::Pan(0.0, 80.0));
+    const SWIPE_ZOOM: Option<ScrollAction> = Some(ScrollAction::Zoom(ZOOM_STEP));
+
+    fn fingers(
+        scroll: &mut Scroll,
+        phase: TouchPhase,
+        modifiers: ModifiersState,
+    ) -> Option<ScrollAction> {
+        scroll.action(
+            pixels(0.0, 80.0),
+            phase,
+            false,
+            modifiers,
+            HIGH_DPI_WINDOW_SCALE,
+        )
+    }
+
+    fn momentum(
+        scroll: &mut Scroll,
+        phase: TouchPhase,
+        modifiers: ModifiersState,
+    ) -> Option<ScrollAction> {
+        scroll.action(
+            pixels(0.0, 80.0),
+            phase,
+            true,
+            modifiers,
+            HIGH_DPI_WINDOW_SCALE,
+        )
+    }
+
+    #[test]
+    fn pressing_or_releasing_cmd_after_fingers_start_moving_does_not_switch_the_action() {
+        for (at_start, later, expected) in [
+            (NO_MODIFIER, CMD, SWIPE_PAN),
+            (CMD, NO_MODIFIER, SWIPE_ZOOM),
+        ] {
+            let mut scroll = Scroll::default();
+            assert_eq!(
+                fingers(&mut scroll, TouchPhase::Started, at_start),
+                expected
+            );
+            assert_eq!(fingers(&mut scroll, TouchPhase::Moved, later), expected);
+            assert_eq!(fingers(&mut scroll, TouchPhase::Ended, later), expected);
+        }
+    }
+
+    // 指を置いただけのときと動かし始めたときの両方で、開始が届く。
+    #[test]
+    fn cmd_pressed_or_released_between_resting_and_moving_fingers_decides_the_action() {
+        for (at_rest, at_move, expected) in [
+            (NO_MODIFIER, CMD, SWIPE_ZOOM),
+            (CMD, NO_MODIFIER, SWIPE_PAN),
+        ] {
+            let mut scroll = Scroll::default();
+            fingers(&mut scroll, TouchPhase::Started, at_rest);
+            assert_eq!(fingers(&mut scroll, TouchPhase::Started, at_move), expected);
+        }
+    }
+
+    #[test]
+    fn momentum_continues_a_pan_but_not_a_zoom_whatever_cmd_is() {
+        for (at_start, expected) in [(NO_MODIFIER, SWIPE_PAN), (CMD, None)] {
+            for later in [NO_MODIFIER, CMD] {
+                let mut scroll = Scroll::default();
+                fingers(&mut scroll, TouchPhase::Started, at_start);
+                fingers(&mut scroll, TouchPhase::Ended, later);
+                for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
+                    assert_eq!(
+                        momentum(&mut scroll, phase, later),
+                        expected,
+                        "{at_start:?} then {later:?}, {phase:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wheel_or_new_swipe_after_a_swipe_follows_the_current_cmd() {
+        for finish in [TouchPhase::Ended, TouchPhase::Cancelled] {
+            for (before, now, expected) in [
+                (NO_MODIFIER, CMD, SWIPE_ZOOM),
+                (CMD, NO_MODIFIER, SWIPE_PAN),
+            ] {
+                let mut scroll = Scroll::default();
+                fingers(&mut scroll, TouchPhase::Started, before);
+                fingers(&mut scroll, finish, before);
+                assert_eq!(wheel(&mut scroll, pixels(0.0, 80.0), now), expected);
+                assert_eq!(fingers(&mut scroll, TouchPhase::Started, now), expected);
+            }
+        }
     }
 }

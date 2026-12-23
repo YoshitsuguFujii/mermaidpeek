@@ -48,12 +48,12 @@ The command does not return until you close the window. For the other options, r
 
 | Input | Action |
 | --- | --- |
-| Cmd + + / Cmd + - / pinch | Zoom in and out |
+| Cmd + + / Cmd + - / Cmd + scroll / pinch | Zoom in and out |
 | Cmd + 0 | Fit to the window |
 | Drag, scroll | Pan |
 | Cmd + W | Close |
 
-You can use Ctrl instead of Cmd.
+You can use Ctrl instead of Cmd, except for Cmd + scroll.
 
 | Exit code | Meaning |
 | --- | --- |
